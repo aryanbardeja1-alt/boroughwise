@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import streamlit as st
 
 from src import data
@@ -11,7 +12,7 @@ from src.schema import FOOTER, SCORE_COLS, Profile
 
 USE_SYNTHETIC = not Path("data/forecast.parquet").exists()
 
-st.set_page_config(page_title="Fix London: Where should I live?", layout="wide")
+st.set_page_config(page_title="Fix London: Where should I live?", layout="wide", initial_sidebar_state="expanded")
 
 
 @st.cache_data
@@ -53,31 +54,72 @@ contrib = get_contrib()
 backtest = get_backtest()
 names = panel.drop_duplicates("gss_code").set_index("gss_code")["borough"].to_dict()
 
-st.title("Fix London: Where should I live?")
-if USE_SYNTHETIC:
-    st.warning("Demo mode: synthetic data and a flat 3% forecast. Real forecasts have not been built yet.")
+st.markdown("""<style>
+#MainMenu, footer, header[data-testid="stHeader"] {visibility: hidden;}
+.block-container {padding-top: 1.5rem; max-width: 1200px;}
+.hero {background: linear-gradient(120deg,#1e3a8a,#0ea5e9); color:#fff; padding: 2.2rem 2rem; border-radius: 16px; margin-bottom: 1rem;}
+.hero h1 {color:#fff; margin:0; font-size:2.4rem;} .hero p {font-size:1.1rem; margin:.4rem 0 0; opacity:.95;}
+.card {border:1px solid rgba(128,128,128,.3); border-radius:12px; padding:1rem 1.2rem; height:100%;}
+.verdict {border-radius:16px; padding:1.4rem 1.6rem; color:#fff; margin-bottom:1rem;}
+.verdict h2 {color:#fff; margin:0 0 .3rem; font-size:2rem;} .verdict p {margin:.2rem 0; font-size:1.05rem;}
+.good {background: linear-gradient(120deg,#047857,#10b981);} .wait {background: linear-gradient(120deg,#b45309,#f59e0b);}
+</style>""", unsafe_allow_html=True)
+
+saved = st.session_state.get("saved", {})
+GOALS = {"live": "Buy a home to live in", "let": "Buy to rent out (landlord)", "rent": "Keep renting", "any": "Not sure, show me everything"}
+
+
+def profile_form():
+    s = saved.get
+    with st.form("profile"):
+        income = st.number_input("Your yearly pay before tax (£)", min_value=1, value=s("income", 38_000), step=1000, key="income")
+        savings = st.number_input("Savings you could put down (£)", min_value=0, value=s("savings", 15_000), step=1000, key="savings")
+        outgoings = st.number_input("Monthly spending on bills and living costs (£)", min_value=0, value=s("outgoings", 1200), step=50, key="outgoings")
+        ftb = st.checkbox("I'm a first-time buyer", value=s("ftb", True), key="ftb")
+        owns_home = st.checkbox("I already own a home", value=s("owns_home", False), key="owns_home")
+        tax_band = st.selectbox("Tax band", ["basic", "higher", "additional"], index=["basic", "higher", "additional"].index(s("tax_band", "basic")), key="tax_band", help="Basic is right for most people earning under about £50k.")
+        goal = st.selectbox("What do you want to do?", list(GOALS), index=list(GOALS).index(s("goal", "live")), format_func=GOALS.get, key="goal")
+        horizon = st.slider("Look ahead (years)", 1, 5, s("horizon", 5), key="horizon")
+        flatsharers = st.slider("People sharing the rent (incl. you)", 1, 4, s("flatsharers", 1), key="flatsharers")
+        go = st.form_submit_button("Find my borough", type="primary")
+    if go:
+        st.session_state["saved"] = dict(income=income, savings=savings, outgoings=outgoings, ftb=ftb, owns_home=owns_home,
+                                         tax_band=tax_band, goal=goal, horizon=horizon, flatsharers=flatsharers)
+        st.rerun()
+
+
+if "saved" not in st.session_state:
+    st.markdown('<div class="hero"><h1>Fix London</h1><p>Tell us about your money. We\'ll show which London borough '
+                'suits you, and why, using forecasts of rents and house prices.</p></div>', unsafe_allow_html=True)
+    if USE_SYNTHETIC:
+        st.warning("Demo mode: synthetic data and a flat 3% forecast.")
+    left, right = st.columns([3, 2])
+    with left:
+        profile_form()
+    with right:
+        st.markdown('<div class="card"><b>How it works</b><ol><li>You enter your income, savings and goal.</li>'
+                    '<li>We work out what you can afford in each of London\'s 33 boroughs.</li>'
+                    '<li>We forecast rent and price growth for the next 1 to 5 years.</li>'
+                    '<li>You get a plain-English recommendation and a map.</li></ol></div>', unsafe_allow_html=True)
+    st.caption(FOOTER)
+    st.stop()
 
 with st.sidebar:
-    st.header("Your profile")
-    with st.form("profile"):
-        income = st.number_input("Gross annual income (£)", min_value=1, value=38_000, step=1000, key="income")
-        savings = st.number_input("Savings (£)", min_value=0, value=15_000, step=1000, key="savings")
-        outgoings = st.number_input("Monthly outgoings (£)", min_value=0, value=1200, step=50, key="outgoings")
-        ftb = st.checkbox("First-time buyer", value=True, key="ftb")
-        owns_home = st.checkbox("I already own a home", value=False, key="owns_home")
-        tax_band = st.selectbox("Tax band", ["basic", "higher", "additional"], key="tax_band")
-        goal = st.selectbox("Goal", ["live", "let", "rent", "any"], key="goal")
-        horizon = st.slider("Horizon (years)", 1, 5, 5, key="horizon")
-        flatsharers = st.slider("Flatsharers", 1, 4, 1, key="flatsharers")
-        st.form_submit_button("Find my borough")
-    st.subheader("Policy scenarios")
+    st.header("Your details")
+    profile_form()
+    st.subheader("What if...?")
     dlr = st.checkbox(SCENARIOS["dlr"][0], key="scn_dlr")
     bakerloo = st.checkbox(SCENARIOS["bakerloo"][0], key="scn_bakerloo")
     st.caption("Scenarios add +1.0 pp a year to price growth in affected boroughs. "
                "They are not part of the trained model.")
 
-profile = Profile(float(income), float(savings), float(outgoings), bool(ftb), bool(owns_home),
-                  tax_band, goal, int(horizon), int(flatsharers))
+st.markdown("## Fix London")
+if USE_SYNTHETIC:
+    st.warning("Demo mode: synthetic data and a flat 3% forecast. Real forecasts have not been built yet.")
+
+p = st.session_state["saved"]
+profile = Profile(float(p["income"]), float(p["savings"]), float(p["outgoings"]), bool(p["ftb"]), bool(p["owns_home"]),
+                  p["tax_band"], p["goal"], int(p["horizon"]), int(p["flatsharers"]))
 forecast = apply_scenarios(base_forecast, dlr, bakerloo)
 scored = score(profile, data.latest(panel), forecast)
 rec, why = recommend(profile, scored)
@@ -85,15 +127,31 @@ top = scored.iloc[0]
 
 any_ok = bool(scored["affordable"].any())
 pct = lambda v: f"{v:+.1f}%"
-growth = f"{pct(top['price_growth_5y'])} price growth over 5 yrs (80% band {top['lo80_5y']:.1f}% to {top['hi80_5y']:.1f}%)"
-label = "Top borough" if any_ok else "Closest to affordable"
-banner = (f"### Verdict: {rec.upper()}\n\n{why}\n\n"
-          f"**{label}: {top['borough']}**, {growth}.")
-(st.success if rec != "keep renting" else st.warning)(banner)
+label = "Best match" if any_ok else "Closest to affordable"
+VERB = {"buy to live": "Buy a home to live in", "buy to let": "Buy to rent out", "keep renting": "Keep renting for now"}
+growth = (f"Prices there are forecast to move {pct(top['price_growth_5y'])} over 5 years "
+          f"(most likely between {top['lo80_5y']:.0f}% and {top['hi80_5y']:.0f}%).")
+st.markdown(f'<div class="verdict {"good" if rec != "keep renting" else "wait"}"><h2>{VERB.get(rec, rec)}</h2>'
+            f'<p>{why}</p><p><b>{label}: {top["borough"]}.</b> {growth}</p></div>', unsafe_allow_html=True)
 c1, c2, c3 = st.columns(3)
 c1.metric("Recommendation", rec)
 c2.metric("Deposit gap" if not any_ok else "Max price", f"£{top['deposit_gap']:,.0f}" if not any_ok else f"£{top['max_price']:,.0f}")
 c3.metric("5-yr price growth", pct(top["price_growth_5y"]))
+
+with st.expander("Why? In plain English", expanded=True):
+    pts_ = [f"**What you can buy:** with your income and savings, a lender would let you spend up to about "
+            f"**£{top['max_price']:,.0f}**. The average home in {top['borough']} costs **£{top['price']:,.0f}**."
+            if pd.notna(top["max_price"]) else ""]
+    pts_.append(f"**Renting there:** about **£{top['rent_pcm']:,.0f} a month**, roughly "
+                f"**{top['rent_share_of_income']:.0%}** of your income. Under about 35% is usually comfortable.")
+    if not any_ok:
+        pts_.append(f"**The gap:** the closest borough is still **£{top['deposit_gap']:,.0f}** short of the deposit you'd need, "
+                    "so renting while you save is the safer choice.")
+    if rec == "buy to let":
+        pts_.append(f"**Landlord view:** rent covers about **{top['net_yield']:.1%}** of the price each year after costs.")
+    pts_.append("**How sure are we?** Forecasts are averages from past trends, not promises. "
+                "The range shown is where growth lands 8 times out of 10 in our tests.")
+    st.markdown("\n\n".join(p for p in pts_ if p))
 
 tab_map, tab_rank, tab_bor, tab_rvb = st.tabs(["Map", "Ranking", "Borough", "Rent vs Buy"])
 
@@ -124,10 +182,10 @@ with tab_rank:
             "rent_pcm": st.column_config.NumberColumn("Rent pcm", format="£%d"),
             "max_price": st.column_config.NumberColumn("Max price", format="£%d"),
             "deposit_gap": st.column_config.NumberColumn("Deposit gap", format="£%d"),
-            "rent_share_of_income": st.column_config.NumberColumn("Rent / income", format="%.0f%%"),
+            "rent_share_of_income": st.column_config.NumberColumn("Rent / income", format="percent"),
             "affordable": st.column_config.CheckboxColumn("Affordable"),
-            "gross_yield": st.column_config.NumberColumn("Gross yield", format="%.1f%%"),
-            "net_yield": st.column_config.NumberColumn("Net yield", format="%.1f%%"),
+            "gross_yield": st.column_config.NumberColumn("Gross yield", format="percent"),
+            "net_yield": st.column_config.NumberColumn("Net yield", format="percent"),
             "price_growth_5y": st.column_config.NumberColumn("Price growth 5y", format="%.1f%%"),
             "rent_growth_5y": st.column_config.NumberColumn("Rent growth 5y", format="%.1f%%"),
             "lo80_5y": st.column_config.NumberColumn("Low 80%", format="%.1f%%"),
