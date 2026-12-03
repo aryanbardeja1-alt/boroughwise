@@ -13,7 +13,7 @@ from src.schema import FOOTER, SCORE_COLS, Profile
 
 USE_SYNTHETIC = not Path("data/forecast.parquet").exists()
 
-st.set_page_config(page_title="Fix London: Where should I live?", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="BoroughWise: where should I live in London?", layout="wide", initial_sidebar_state="expanded")
 
 
 @st.cache_data
@@ -102,7 +102,7 @@ def profile_form():
 
 
 if "saved" not in st.session_state:
-    st.markdown('<div class="hero"><h1>Fix London</h1><p>Tell us about your money. We\'ll show which London borough '
+    st.markdown('<div class="hero"><h1>BoroughWise</h1><p>Tell us about your money. We\'ll show which London borough '
                 'suits you, and why, using forecasts of rents and house prices.</p></div>', unsafe_allow_html=True)
     if USE_SYNTHETIC:
         st.warning("Demo mode: synthetic data and a flat 3% forecast.")
@@ -126,7 +126,7 @@ with st.sidebar:
     st.caption("Scenarios add +1.0 pp a year to price growth in affected boroughs. "
                "They are not part of the trained model.")
 
-st.markdown("## Fix London")
+st.markdown("## BoroughWise")
 if st.button("← Edit my details", key="back"):
     st.session_state["prefill"] = st.session_state.pop("saved")
     st.rerun()

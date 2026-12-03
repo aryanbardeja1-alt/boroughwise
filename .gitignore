@@ -2,3 +2,6 @@ __pycache__/
 .superpowers/
 *.pyc
 .pytest_cache/
+CLAUDE.md
+**/CLAUDE.md
+.claude/

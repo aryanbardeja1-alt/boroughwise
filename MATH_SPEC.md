@@ -1,7 +1,6 @@
-# MATH_SPEC: research audit and unified growth + uncertainty model for Fix London
+# MATH_SPEC: research audit and unified growth + uncertainty model for BoroughWise
 
-**Status:** research output, 3 Dec 2026. **No code was changed.** This file is the only artifact.
-Code (`app.py`, `src/`, `scripts/`, `tests/`, `data/`) is owned by the session finishing the hackathon build. Every change proposed here is a plan for that owner, to be done after the 7:30pm deadline unless they have spare time.
+**Status:** research output, 3 Dec 2026. Phase 1a (conformal bands behind a backtest gate) and Phase 2 (additive attribution) of the plan in §6 are implemented in `src/model.py`; later phases are not.
 
 Contents
 1. [Scope, framing and how each paper was accessed](#1-scope-framing-and-how-each-paper-was-accessed)
@@ -374,7 +373,7 @@ and the elasticity (P6) is the derivative of this same function.
 
 ## 4. Unified mathematical specification
 
-### 4.0 Assumptions (stated, per project CLAUDE.md)
+### 4.0 Assumptions (stated)
 
 - **A1.** The deliverable stays borough × year growth, h = 1..5, rent and price separately. No property-level AVM is introduced.
 - **A2.** The point model is unchanged in form (ridge + borough FE on relative growth, plus London AR(1)). Only an optional lagged-volume feature is added. The uncertainty, spatial and explanation layers wrap *whichever* point model wins the walk-forward backtest per target, including `baseline` for rent.
