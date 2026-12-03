@@ -1,0 +1,42 @@
+=== SUMMARY ===
+[OK    ] pipr_private_rents.xlsx                  rent target (18 MB, no City of London)
+          18.9 MB (already present)
+[OK    ] uk_hpi_london_boroughs.xlsx              house prices
+          0.4 MB in 1s (curl)
+[OK    ] uk_hpi_average_prices_2026-09.csv        house prices (backup for the GLA file)
+          7.6 MB (already present)
+[OK    ] ons_myeb_population_2011_2025.xlsx       population, age mix, migration (48 MB)
+          50.2 MB (already present)
+[OK    ] gla_population_projections_2024.xlsx     demographic projections (scenario, optional)
+          5.8 MB in 1s (curl)
+[OK    ] mps_crime_recent_24m.csv                 safety, Nov 2024 onwards
+          0.1 MB in 0s (curl)
+[OK    ] mps_crime_historical.csv                 safety, Oct 2020 to Sep 2024
+          0.2 MB in 0s (curl)
+[OK    ] opportunity_areas.zip                    government plans
+          0.1 MB in 0s (curl)
+[OK    ] gla_earnings_by_residence.xlsx           median earnings
+          0.2 MB in 0s (curl)
+[OK    ] ons_affordability_ratio.xlsx             affordability ratio
+          0.4 MB (already present)
+[OK    ] ptal_by_borough_2015.csv                 transport access (static)
+          0.0 MB in 0s (curl)
+[OK    ] gcse_attainment.xlsx                     schools (static context)
+          0.1 MB in 0s (curl)
+[OK    ] green_cover_2024.xlsx                    green space (static context)
+          0.1 MB in 0s (curl)
+[OK    ] boe_bank_rate.csv                        Bank Rate (fallback: hard-code 4.00%)
+          0.1 MB (already present)
+[OK    ] lad_boundaries_2025_london.geojson       boundaries backup (data/london_boroughs.geojson already provided)
+          0.3 MB (already present)
+[MANUAL] MHCLG Live Table 122 (net additional dwellings, ODS)
+          Click 'Live Table 122' and save as data/raw/live_table_122.ods
+          https://www.gov.uk/government/statistical-data-sets/live-tables-on-net-supply-of-housing
+[MANUAL] ONS UK Business Counts + jobs density (Nomis)
+          Query NM_141_1 (local units) and jobs density for London boroughs; download CSV to data/raw/
+          https://www.nomisweb.co.uk/query/select/getdatasetbytheme.asp
+[MANUAL] London Plan 2021 Table 4.1 housing targets
+          Copy the 33-row table into data/raw/london_plan_targets.csv (borough,target_10yr)
+          https://www.london.gov.uk/programmes-strategies/planning/london-plan/the-london-plan-2021-online/chapter-4-housing
+
+15/15 downloaded, 0 failed, 3 manual.

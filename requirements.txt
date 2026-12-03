@@ -1,0 +1,9 @@
+streamlit>=1.60
+plotly>=6.1
+pandas
+pyarrow
+numpy
+scikit-learn
+pytest
+openpyxl
+odfpy
