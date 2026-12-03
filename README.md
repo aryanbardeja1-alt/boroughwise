@@ -1,5 +1,7 @@
 # BoroughWise
 
+**Live app: [boroughwise.streamlit.app](https://boroughwise.streamlit.app)**
+
 **Where should I live in London?** BoroughWise forecasts rent and house-price growth 1–5 years ahead for every London borough. It uses your finances to recommend whether to **buy to live**, **keep renting** or (if you opt in) **buy to let**, and in which borough.
 
 Built at the UCL Entrepreneurs *Hack Sprint: Fix London* (3 Dec 2026), Home track.
