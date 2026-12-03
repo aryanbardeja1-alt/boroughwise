@@ -35,3 +35,4 @@ BUY_FEES = 3_000
 OPPORTUNITY_RATE = 0.04
 RENT_SHARE_MAX = 0.35            # tenant rule of thumb
 LANDLORD_INCOME_MULTIPLE = 30    # income >= 30x monthly rent
+BUDGET_TARGET = 0.85             # "buy to live" scoring: aim for ~85% of max price (design choice: use most of the budget, keep a 15% buffer)

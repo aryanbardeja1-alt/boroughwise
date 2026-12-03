@@ -121,11 +121,11 @@ allowing one empty month a year, a $12\%$ agent fee, $1\%$ of the price for main
 \subsection{Feasibility and the fit score}
 A borough is feasible for \emph{live} if $P_b\le P^*_{\text{live}}$, for \emph{let} if $P_b\le P^*_{\text{let}}(R_b)$, and for \emph{rent} if the rent share is at most $35\%$. Among the feasible boroughs only, let $\operatorname{z}(\cdot)$ be the cross-borough z-score (value minus mean, over standard deviation), $G_b$ the five-year forecast price growth, $\tilde G_b$ the five-year rent growth and $W_b=\mathrm{hi}_{80}-\mathrm{lo}_{80}$ the width of the five-year 80\% band:
 \begin{align*}
-\text{fit}^{\text{live}}_b &= \operatorname{z}(G_b)-\operatorname{z}\!\bigl(P_b/P^*_{\text{live}}\bigr)-\tfrac12\operatorname{z}(W_b),\\
+\text{fit}^{\text{live}}_b &= \operatorname{z}(G_b)-\operatorname{z}\!\bigl(\lvert P_b/P^*_{\text{live}}-0.85\rvert\bigr)-\tfrac12\operatorname{z}(W_b),\\
 \text{fit}^{\text{let}}_b &= \operatorname{z}(\text{net yield}_b)+\operatorname{z}(G_b)-\tfrac12\operatorname{z}(W_b),\\
 \text{fit}^{\text{rent}}_b &= -\operatorname{z}(\text{rent share}_b)-\operatorname{z}(\tilde G_b).
 \end{align*}
-Infeasible boroughs get $-\infty$ (shown as ``not affordable''). In words: buy to live rewards boroughs forecast to grow, that leave headroom under your budget, and whose forecast is less uncertain. Buy to let rewards income and growth, again penalising uncertainty. Renting rewards low rent burden and slow forecast rent growth.
+Infeasible boroughs get $-\infty$ (shown as ``not affordable''). In words: buy to live rewards boroughs forecast to grow, whose average price is close to $85\%$ of your maximum (using most of the budget while keeping a buffer, so a bigger budget points to pricier boroughs rather than the cheapest), and whose forecast is less uncertain. Buy to let rewards income and growth, again penalising uncertainty. Renting rewards low rent burden and slow forecast rent growth.
 
 \subsection{The verdict}
 \begin{enumerate}[leftmargin=*]

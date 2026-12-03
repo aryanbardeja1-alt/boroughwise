@@ -148,3 +148,12 @@ def test_any_goal_excludes_let_when_not_allowed():
 def test_any_goal_still_considers_let_by_default():
     p = Profile(150_000, 400_000, 0, False, False, "basic", "any", 5)
     assert "let" in score(p, *_fixture()).attrs["goal_tops"]
+
+
+def test_live_fit_prefers_budget_fit_over_cheapest():
+    # max price ~£850k: A (£350k) and B (£550k) affordable, C (£900k) not; growth and bands identical,
+    # so the borough closest to 85% of the budget (B) must rank first, not the cheapest (A).
+    p = Profile(150_000, 200_000, 0, True, False, "basic", "live", 5)
+    s = score(p, *_fixture())
+    assert s.gss_code.iloc[0] == "E09000002"
+    assert not s.set_index("gss_code").loc["E09000003", "affordable"]

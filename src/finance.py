@@ -118,7 +118,8 @@ def _fit(goal: str, d: pd.DataFrame) -> pd.Series:
     f = d[feas]
     width = f.hi80_5y - f.lo80_5y
     if goal == "live":
-        s = _z(f.price_growth_5y) - _z(f.price / f.max_price_live) - 0.5 * _z(width)
+        # budget fit: best when the average price is near BUDGET_TARGET of your max price (not simply cheapest)
+        s = _z(f.price_growth_5y) - _z((f.price / f.max_price_live - C.BUDGET_TARGET).abs()) - 0.5 * _z(width)
     elif goal == "let":
         s = _z(f.net_yield) + _z(f.price_growth_5y) - 0.5 * _z(width)
     else:
