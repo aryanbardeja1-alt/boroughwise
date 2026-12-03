@@ -70,3 +70,24 @@ def test_no_inf_reaches_dataframe():
     assert not at.exception
     for df in at.dataframe:
         assert not np.isinf(df.value.select_dtypes("number").to_numpy()).any()
+
+
+def test_btl_tick_shows_landlord_section():
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    at.number_input(key="income").set_value(120_000)
+    at.number_input(key="savings").set_value(250_000)
+    at.checkbox(key="btl").check()
+    at.button[0].click().run()
+    assert not at.exception
+    assert any("Buy-to-let as a business" in m.value for m in at.markdown)
+    assert len(at.dataframe) >= 2   # landlord table + ranking table
+
+
+def test_back_button_returns_to_form_with_values_kept():
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    at.number_input(key="income").set_value(55_000)
+    at.button[0].click().run()
+    at.button(key="back").click().run()
+    assert not at.exception
+    assert "saved" not in at.session_state
+    assert at.number_input(key="income").value == 55_000

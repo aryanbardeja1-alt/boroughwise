@@ -1,0 +1,162 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,enumitem}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[colorlinks=true,linkcolor=blue]{hyperref}
+\setlength{\parindent}{0pt}\setlength{\parskip}{.6em}
+\newcommand{\E}{\mathbb{E}}
+\title{Fix London: the mathematics behind the forecasts and the recommendation}
+\author{UCL Hack Sprint project documentation}
+\date{}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent This note documents (i) the statistical model that forecasts London borough rents and house prices 1--5 years ahead, with uncertainty bands, and (ii) the rule-based finance engine that turns a user's income, savings and goal into a ranked list of boroughs and a verdict: \emph{buy to live}, \emph{buy to let} or \emph{keep renting}. It is a decision aid, not financial advice. All constants quoted are those in \texttt{src/constants.py}; they are England-specific and dated December 2026.
+\end{abstract}
+
+\section{Data and notation}
+For borough $b$ ($33$ London boroughs, plus the City of London which lacks a rent series and is excluded from scoring) and year $t$, the panel holds average price $P_{b,t}$ and average monthly rent $R_{b,t}$ together with demographic, labour-market, crime, supply and transport covariates. For a target $T\in\{\text{price},\text{rent}\}$ with level $L^T_{b,t}$ define the annual growth in percentage points as a log-difference:
+\[
+g^T_{b,t} = 100\,\bigl(\ln L^T_{b,t}-\ln L^T_{b,t-1}\bigr).
+\]
+Let $g^T_{\mathrm{L},t}$ be the same quantity for London as a whole. The model forecasts the \emph{relative} growth
+\[
+y^T_{b,t} = g^T_{b,t}-g^T_{\mathrm{L},t},
+\]
+and a separate small model forecasts London itself. Splitting the problem this way means the borough model only has to learn which areas out- or under-perform the city, which is far more stable than predicting raw growth.
+
+\section{Forecasting model}
+\subsection{Borough model: ridge regression with borough fixed effects}
+Let $x_{b,t}\in\mathbb{R}^K$ be the covariates available at the forecast origin (lagged values, so nothing from the future leaks in). Features missing in more than $30\%$ of training rows are dropped; remaining gaps are filled with the training median. Each feature is standardised, $z_{b,t}=(x_{b,t}-\mu)/\sigma$. The response $y_{b,t}$ is winsorised at its 1st and 99th percentiles. The model is
+\[
+y_{b,t} = \alpha + \beta^{\top} z_{b,t} + \delta_b + \varepsilon_{b,t},
+\]
+where $\delta_b$ is a borough fixed effect (a dummy per borough). Coefficients are estimated by ridge regression,
+\[
+\min_{\alpha,\beta,\delta}\ \sum_{b,t}\bigl(y_{b,t}-\alpha-\beta^{\top}z_{b,t}-\delta_b\bigr)^2+\lambda\Bigl(\lVert\beta\rVert^2+\lVert\delta\rVert^2\Bigr),
+\]
+with $\lambda$ chosen by cross-validation over $20$ log-spaced values in $[10^{-2},10^{3}]$. The borough dummies are multiplied by $10$ before fitting and the fitted $\delta_b$ multiplied by $10$ afterwards, which divides their effective penalty by $100$: borough effects are therefore almost unpenalised while covariate coefficients are still shrunk, which guards against over-fitting with only a few years of data per borough.
+
+\subsection{London path}
+London growth is forecast with a first-order autoregression with a Bank Rate term, fitted by OLS on years up to the origin:
+\[
+g_{\mathrm{L},t+1}=a+\rho\,g_{\mathrm{L},t}+c\,\Delta r_t+u_t,\qquad \rho\ \text{clipped to}\ [0,0.98].
+\]
+For future years the Bank Rate is held flat ($\Delta r=0$), so the path mean-reverts geometrically towards $a/(1-\rho)$. Every forecast is clipped to $\pm15$ pp.
+
+\subsection{Recursive multi-year forecast}
+For horizon $h=1,\dots,5$ the borough growth is
+\[
+\hat g_{b,h}=\operatorname{clip}\bigl(\hat g_{\mathrm{L},h}+\hat y_{b,h},\,-15,\,15\bigr),
+\]
+and the lagged relative-growth features are rolled forward with $\hat y_{b,h}=\hat g_{b,h}-\hat g_{\mathrm{L},h}$ before predicting $h+1$. Levels follow by compounding in logs,
+\[
+\hat L_{b,h}=L_{b,0}\exp\Bigl(\tfrac{1}{100}\sum_{j=1}^{h}\hat g_{b,j}\Bigr),
+\]
+and the five-year growth quoted in the app is $\bigl(\prod_{j\le5}(1+\hat g_{b,j}/100)-1\bigr)\times100$.
+
+\subsection{Baseline and model choice}
+A deliberately simple baseline predicts that a borough's last relative growth decays geometrically,
+\[
+\hat y^{\text{base}}_{b,h}=y_{b,0}\,0.5^{\,h}.
+\]
+Both are evaluated by a \emph{walk-forward backtest}: for each origin $o\in\{2019,\dots,2024\}$ the model is refitted using only years $\le o$ and scored on the years after $o$ (so no future information is used). The model is kept for a target only if it beats the baseline in mean absolute error (MAE). On the current data (\texttt{data/backtest.json}) this gives:
+\begin{center}
+\begin{tabular}{lccc}\toprule
+Target & Ridge MAE (pp) & Baseline MAE (pp) & Folds won\\\midrule
+House price & 2.98 & 3.09 & 5 of 6\\
+Rent & 5.50 & 5.41 & 2 of 6\\\bottomrule
+\end{tabular}
+\end{center}
+Hence \textbf{prices use the ridge model, and rents use the baseline}; this is why the Borough tab shows a driver breakdown only for prices.
+
+\subsection{Driver breakdown}
+For the one-year-ahead ridge forecast, each feature's contribution is $\beta_j z_{b,j}$. Features are summed within named groups (demand, labour market, crime, supply, \dots) and shown next to the borough effect $\delta_b$; contributions sum to $\hat y_{b,1}-\alpha$.
+
+\subsection{Uncertainty: 80\% bands (split conformal)}
+Backtest residuals $e=y_{\text{true}}-\hat y$ are collected for every origin, horizon $h$ and borough. For an 80\% band ($\alpha_c=0.2$) the signed lower and upper quantiles are taken with the finite-sample rank: with $n$ residuals at horizon $h$ sorted ascending,
+\[
+q^{-}_h=e_{(k_-)},\ \ k_-=\max\bigl(1,\lfloor (n+1)\alpha_c/2\rfloor\bigr);\qquad
+q^{+}_h=e_{(k_+)},\ \ k_+=\min\bigl(n,\lceil (n+1)(1-\alpha_c/2)\rceil\bigr).
+\]
+Boroughs differ in volatility, so residuals are divided by a shrunk borough scale
+\[
+U_b=\frac{\sqrt{w_b\,s_b^2+(1-w_b)\bar s^{2}}}{\text{mean over boroughs}},\qquad w_b=\frac{n_b}{n_b+5},
+\]
+with $s_b$ the borough's standard deviation of relative growth and $\bar s$ the pooled one. The band for borough $b$ is $[\hat g_{b,h}+q^-_hU_b,\ \hat g_{b,h}+q^+_hU_b]$, widths are forced to be non-decreasing in $h$, and the band always contains the point forecast. Band levels are obtained by adding cumulative offsets inside the exponential above. A genuine reading is: \emph{in past backtests the truth fell inside such a band about eight times in ten}; it is not a guarantee about the future.
+
+\subsection{Policy scenarios}
+The two ``what-if'' toggles (DLR extension to Thamesmead; Bakerloo line extension) add $+1.0$ pp per year to price growth, and to its band limits, for the affected boroughs, and multiply price levels by $\exp(h/100)$. They are illustrative assumptions applied on top of the model, not outputs of it.
+
+\section{From your finances to a verdict}
+Let a user have gross income $Y$, savings $S$, monthly outgoings, a first-time-buyer flag, a home-owner flag, tax band, goal $\in\{\text{live},\text{let},\text{rent},\text{any}\}$, horizon $n\le5$ years and $m$ people sharing a rental. Everything below is deterministic given these and the forecasts.
+
+\subsection{Stamp duty}
+Stamp Duty Land Tax is progressive: $\mathrm{SDLT}(P)=\sum_i r_i\,\bigl(\min(P,u_i)-u_{i-1}\bigr)^+$ over the standard bands ($0\%$ to \pounds125k, $2\%$ to \pounds250k, $5\%$ to \pounds925k, $10\%$ to \pounds1.5m, $12\%$ above). First-time buyers use the relief bands ($0\%$ to \pounds300k, $5\%$ to \pounds500k) and lose relief above \pounds500k. Buy-to-let purchases or buyers who already own a home pay a further $5\%$ of the price.
+
+\subsection{How much can you buy?}
+Lenders cap the loan at $4.5\times$ income and the loan-to-value at $\mathrm{LTV}_{\max}$ ($95\%$ residential, $75\%$ buy-to-let). The cash needed to buy at price $P$ is
+\[
+\mathrm{Req}(P)=\max\bigl(P-4.5Y,\ (1-\mathrm{LTV}_{\max})P,\ 0\bigr)+\mathrm{SDLT}(P)+\text{\pounds}3{,}000.
+\]
+For buy-to-let the loan is instead limited by rental cover: with annual rent $12R$ and an interest-cover ratio $\mathrm{ICR}$ ($1.25$ basic-rate, $1.45$ higher/additional) tested at a $5.5\%$ stress rate,
+\[
+\text{max loan}=\frac{12R}{\mathrm{ICR}\times 0.055}.
+\]
+The maximum affordable price is $P^{*}=\max\{P:\ S\ge \mathrm{Req}(P)\}$, found by bisection on $[0,\text{\pounds}5\text{m}]$. The \emph{deposit gap} in a borough is $\max\{0,\mathrm{Req}(P_b)-S\}$: how much more cash you would need.
+
+\subsection{Rental yield and rent burden}
+With average rent $R_b$ and price $P_b$:
+\[
+\text{gross yield}=\frac{12R_b}{P_b},\qquad
+\text{net yield}=\frac{12R_b\,(1-\tfrac1{12})(1-0.12)-0.01\,P_b-400}{P_b},
+\]
+allowing one empty month a year, a $12\%$ agent fee, $1\%$ of the price for maintenance and \pounds400 insurance. The tenant's burden is
+\[
+\text{rent share}_b=\frac{12R_b}{m\,Y}\quad(\text{renting is ``feasible'' if}\ \le 35\%).
+\]
+
+\subsection{Feasibility and the fit score}
+A borough is feasible for \emph{live} if $P_b\le P^*_{\text{live}}$, for \emph{let} if $P_b\le P^*_{\text{let}}(R_b)$, and for \emph{rent} if the rent share is at most $35\%$. Among the feasible boroughs only, let $\operatorname{z}(\cdot)$ be the cross-borough z-score (value minus mean, over standard deviation), $G_b$ the five-year forecast price growth, $\tilde G_b$ the five-year rent growth and $W_b=\mathrm{hi}_{80}-\mathrm{lo}_{80}$ the width of the five-year 80\% band:
+\begin{align*}
+\text{fit}^{\text{live}}_b &= \operatorname{z}(G_b)-\operatorname{z}\!\bigl(P_b/P^*_{\text{live}}\bigr)-\tfrac12\operatorname{z}(W_b),\\
+\text{fit}^{\text{let}}_b &= \operatorname{z}(\text{net yield}_b)+\operatorname{z}(G_b)-\tfrac12\operatorname{z}(W_b),\\
+\text{fit}^{\text{rent}}_b &= -\operatorname{z}(\text{rent share}_b)-\operatorname{z}(\tilde G_b).
+\end{align*}
+Infeasible boroughs get $-\infty$ (shown as ``not affordable''). In words: buy to live rewards boroughs forecast to grow, that leave headroom under your budget, and whose forecast is less uncertain. Buy to let rewards income and growth, again penalising uncertainty. Renting rewards low rent burden and slow forecast rent growth.
+
+\subsection{The verdict}
+\begin{enumerate}[leftmargin=*]
+\item If the goal is \emph{live} or \emph{let} and no borough is feasible, the verdict is \textbf{keep renting}, reported together with the smallest deposit gap.
+\item If the goal is \emph{rent}, the verdict is \textbf{keep renting} and the top-scoring borough is the one with the best rent fit; if no borough keeps rent within $35\%$ of income, the app says so.
+\item If the goal is \emph{any}, the highest top score among \emph{live}, \emph{let} and \emph{rent} wins. (This compares z-scores built from different formulas, so it is a heuristic.)
+\item Otherwise the verdict is the goal itself and the headline borough is its top-ranked feasible borough.
+\end{enumerate}
+
+\subsection{Rent versus buy over your horizon}
+For a chosen borough the app simulates $n$ years. Rents (divided by $m$) and prices are grown by the forecast paths $\hat g$. Upfront cash is $U=\mathrm{SDLT}(P_0)+3000$; the deposit is $D=\operatorname{clip}(S-U,0,P_0)$, the loan $\ell=P_0-D$, repaid over $25$ years at a $6\%$ mortgage rate with monthly payment
+\[
+M=\ell\,\frac{i}{1-(1+i)^{-300}},\qquad i=\tfrac{0.06}{12}.
+\]
+Year-$t$ cumulative cost of owning is
+\[
+C_t=U+\sum_{s\le t}\Bigl(\text{interest}_s+0.01\,\hat P_s+400+0.04\,D\Bigr),
+\]
+where the last term is the \emph{opportunity cost}: the return the deposit could have earned elsewhere ($4\%$). Cumulative rent is $\mathcal{R}_t=\sum_{s\le t}12\hat R_s$. The \emph{net cost of owning} is its cost minus the price gain, $C_t-(\hat P_t-P_0)$, and buying ``breaks even'' in the first year $t$ when
+\[
+\hat P_t-P_0-C_t\;>\;-\mathcal{R}_t,
+\]
+that is, when owning (net of price appreciation) has cost less than renting.
+
+\section{Limitations}
+\begin{itemize}[leftmargin=*]
+\item Forecasts are borough \emph{averages}. An individual flat can differ widely.
+\item The panel is annual with few years per borough; bands are empirical, not model-based, and rest on a handful of backtest origins.
+\item Future Bank Rate and policy are held at today's values apart from the explicit scenarios. Shocks (e.g.\ a rate spike) are outside the model.
+\item Mortgage rules, tax rates and the opportunity-cost rate are simplified constants, and the \emph{fit score} weights are design choices, not estimated quantities.
+\item The City of London has no ONS rent series and is not scored.
+\end{itemize}
+\textbf{This is not financial advice.}
+\end{document}

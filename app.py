@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -65,7 +66,17 @@ st.markdown("""<style>
 .good {background: linear-gradient(120deg,#047857,#10b981);} .wait {background: linear-gradient(120deg,#b45309,#f59e0b);}
 </style>""", unsafe_allow_html=True)
 
-saved = st.session_state.get("saved", {})
+def maths_note():
+    st.caption(FOOTER)
+    pdf = Path("docs/model_maths.pdf")
+    doc = pdf if pdf.exists() else Path("docs/model_maths.tex")
+    if doc.exists():
+        st.caption("Want the maths? This note explains the forecasting model and how your answer is worked out.")
+        st.download_button("Read the model and decision maths (" + doc.suffix[1:].upper() + ")", doc.read_bytes(),
+                           file_name=doc.name, mime="application/pdf" if doc.suffix == ".pdf" else "text/plain")
+
+
+saved = st.session_state.get("saved") or st.session_state.get("prefill", {})
 GOALS = {"live": "Buy a home to live in", "let": "Buy to rent out (landlord)", "rent": "Keep renting", "any": "Not sure, show me everything"}
 
 
@@ -81,10 +92,12 @@ def profile_form():
         goal = st.selectbox("What do you want to do?", list(GOALS), index=list(GOALS).index(s("goal", "live")), format_func=GOALS.get, key="goal")
         horizon = st.slider("Look ahead (years)", 1, 5, s("horizon", 5), key="horizon")
         flatsharers = st.slider("People sharing the rent (incl. you)", 1, 4, s("flatsharers", 1), key="flatsharers")
+        btl = st.checkbox("I'd also consider buying a home to rent out as a business (buy-to-let)", value=s("btl", False),
+                          key="btl", help="Adds a separate landlord ranking using buy-to-let mortgage rules.")
         go = st.form_submit_button("Find my borough", type="primary")
     if go:
         st.session_state["saved"] = dict(income=income, savings=savings, outgoings=outgoings, ftb=ftb, owns_home=owns_home,
-                                         tax_band=tax_band, goal=goal, horizon=horizon, flatsharers=flatsharers)
+                                         tax_band=tax_band, goal=goal, horizon=horizon, flatsharers=flatsharers, btl=btl)
         st.rerun()
 
 
@@ -101,7 +114,7 @@ if "saved" not in st.session_state:
                     '<li>We work out what you can afford in each of London\'s 33 boroughs.</li>'
                     '<li>We forecast rent and price growth for the next 1 to 5 years.</li>'
                     '<li>You get a plain-English recommendation and a map.</li></ol></div>', unsafe_allow_html=True)
-    st.caption(FOOTER)
+    maths_note()
     st.stop()
 
 with st.sidebar:
@@ -114,6 +127,9 @@ with st.sidebar:
                "They are not part of the trained model.")
 
 st.markdown("## Fix London")
+if st.button("← Edit my details", key="back"):
+    st.session_state["prefill"] = st.session_state.pop("saved")
+    st.rerun()
 if USE_SYNTHETIC:
     st.warning("Demo mode: synthetic data and a flat 3% forecast. Real forecasts have not been built yet.")
 
@@ -154,10 +170,40 @@ with st.expander("Why? In plain English", expanded=True):
                 "about half to two-thirds of the time, so treat it as a rough guide.")
     st.markdown("\n\n".join(p for p in pts_ if p))
 
+if p.get("btl"):
+    st.markdown("### Buy-to-let as a business")
+    let_profile = replace(profile, goal="let")
+    let_scored = score(let_profile, data.latest(panel), forecast)
+    let_rec, let_why = recommend(let_profile, let_scored)
+    let_ok = bool(let_scored["affordable"].any())
+    (st.success if let_ok else st.warning)(
+        ("Buy-to-let works on your numbers. " if let_ok else "Not yet: ") + let_why)
+    best = let_scored[let_scored.affordable] if let_ok else let_scored.sort_values("deposit_gap")
+    best = best.head(5)[["borough", "price", "rent_pcm", "gross_yield", "net_yield", "price_growth_5y", "max_price",
+                         "deposit_gap"]].copy()
+    best.attrs = {}
+    best[["gross_yield", "net_yield"]] *= 100
+    st.dataframe(best, hide_index=True, width="stretch", column_config={
+        "borough": "Borough",
+        "price": st.column_config.NumberColumn("Avg price", format="£%d"),
+        "rent_pcm": st.column_config.NumberColumn("Rent pcm", format="£%d"),
+        "gross_yield": st.column_config.NumberColumn("Gross yield", format="%.1f%%"),
+        "net_yield": st.column_config.NumberColumn("Net yield", format="%.1f%%"),
+        "price_growth_5y": st.column_config.NumberColumn("Price growth 5y", format="%.1f%%"),
+        "max_price": st.column_config.NumberColumn("Max BTL price", format="£%d"),
+        "deposit_gap": st.column_config.NumberColumn("Deposit gap", format="£%d"),
+    })
+    st.caption(("Top boroughs to buy and let, ranked by net yield and 5-yr price growth. " if let_ok else
+                "Closest boroughs for buy-to-let, by smallest deposit gap. ") +
+               "Buy-to-let rules: 25% minimum deposit, lender rental-cover test (rent must cover 125-145% of interest "
+               "at 5.5%, by tax band), and the 5% extra stamp duty on additional homes. Net yield is after agent fees, "
+               "empty months, maintenance and insurance, before income tax.")
+
 tab_map, tab_rank, tab_bor, tab_rvb = st.tabs(["Map", "Ranking", "Borough", "Rent vs Buy"])
 
 shown = scored.copy()
 shown.attrs = {}  # score() attrs hold -inf; pyarrow puts attrs into Arrow metadata, which the browser can't JSON-parse
+shown[["rent_share_of_income", "gross_yield", "net_yield"]] *= 100  # stored as fractions
 shown["fit_score"] = shown["fit_score"].replace([np.inf, -np.inf], np.nan)
 shown = shown.assign(_k=shown["affordable"].astype(bool)).sort_values(
     ["_k", "fit_score", "deposit_gap"], ascending=[False, False, True]).drop(columns="_k")
@@ -183,10 +229,10 @@ with tab_rank:
             "rent_pcm": st.column_config.NumberColumn("Rent pcm", format="£%d"),
             "max_price": st.column_config.NumberColumn("Max price", format="£%d"),
             "deposit_gap": st.column_config.NumberColumn("Deposit gap", format="£%d"),
-            "rent_share_of_income": st.column_config.NumberColumn("Rent / income", format="percent"),
+            "rent_share_of_income": st.column_config.NumberColumn("Rent / income", format="%.0f%%"),
             "affordable": st.column_config.CheckboxColumn("Affordable"),
-            "gross_yield": st.column_config.NumberColumn("Gross yield", format="percent"),
-            "net_yield": st.column_config.NumberColumn("Net yield", format="percent"),
+            "gross_yield": st.column_config.NumberColumn("Gross yield", format="%.1f%%"),
+            "net_yield": st.column_config.NumberColumn("Net yield", format="%.1f%%"),
             "price_growth_5y": st.column_config.NumberColumn("Price growth 5y", format="%.1f%%"),
             "rent_growth_5y": st.column_config.NumberColumn("Rent growth 5y", format="%.1f%%"),
             "lo80_5y": st.column_config.NumberColumn("Low 80%", format="%.1f%%"),
@@ -222,4 +268,4 @@ with tab_rvb:
     st.caption(f"{row['borough']}: " + (f"buying breaks even in year {be}." if be is not None
                else "buying does not break even within the horizon."))
 
-st.caption(FOOTER)
+maths_note()
