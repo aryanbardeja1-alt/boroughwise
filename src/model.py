@@ -104,26 +104,43 @@ def _roll(model, feats, london, target, origin, horizon, decay=BASELINE_DECAY) -
     return pd.concat(out, ignore_index=True)
 
 
-def _assemble(paths: pd.DataFrame, panel: pd.DataFrame, target: str, resid_q) -> pd.DataFrame:
-    horizon = int(paths.h.max())
+def _band_offsets(q, horizon: int, u: np.ndarray):
+    """(n_boroughs, horizon) lo/hi offsets: q[h]*U_b, widths non-decreasing per borough, band holds 0."""
     lo = np.zeros(horizon); hi = np.zeros(horizon)
-    if resid_q:
+    if q:
         for h in range(1, horizon + 1):
-            lo[h - 1], hi[h - 1] = resid_q.get(h, resid_q[max(resid_q)])
-        wmax = np.maximum.accumulate(hi - lo)
+            lo[h - 1], hi[h - 1] = q.get(h, q[max(q)])
+    lo, hi = u[:, None] * lo[None, :], u[:, None] * hi[None, :]
+    if q:
+        wmax = np.maximum.accumulate(hi - lo, axis=1)
         extra = (wmax - (hi - lo)) / 2
         lo, hi = lo - extra, hi + extra
         # band must contain the point forecast; nested running extremes keep widths non-decreasing
-        lo, hi = np.minimum.accumulate(np.minimum(lo, 0.0)), np.maximum.accumulate(np.maximum(hi, 0.0))
+        lo = np.minimum.accumulate(np.minimum(lo, 0.0), axis=1)
+        hi = np.maximum.accumulate(np.maximum(hi, 0.0), axis=1)
+    return lo, hi
+
+
+def _assemble(paths: pd.DataFrame, panel: pd.DataFrame, target: str, resid_q,
+              cum_q=None, scale=None) -> pd.DataFrame:
+    horizon = int(paths.h.max())
     origin = int(panel.year.max())
     p = panel.dropna(subset=[LEVEL_COL[target]]).sort_values("year").groupby("gss_code").tail(1)
     base = p.set_index("gss_code")[LEVEL_COL[target]]
     d = paths[paths.gss_code.isin(base.index)].sort_values(["gss_code", "h"]).copy()
+    codes = np.array(sorted(d.gss_code.unique()))
+    u = np.ones(len(codes)) if scale is None else np.array([scale.get(g, 1.0) for g in codes], float)
+    lo, hi = _band_offsets(resid_q, horizon, u)
+    i, j = np.searchsorted(codes, d.gss_code.to_numpy()), d.h.to_numpy() - 1
     d["target"], d["year"] = target, origin + d.h
-    d["lo80"], d["hi80"] = d.growth + lo[d.h - 1], d.growth + hi[d.h - 1]
+    d["lo80"], d["hi80"] = d.growth + lo[i, j], d.growth + hi[i, j]
     cum = d.groupby("gss_code").growth.cumsum()
-    clo = d.assign(o=lo[d.h - 1]).groupby("gss_code").o.cumsum()
-    chi = d.assign(o=hi[d.h - 1]).groupby("gss_code").o.cumsum()
+    if cum_q:
+        clo_a, chi_a = _band_offsets(cum_q, horizon, u)
+        clo, chi = pd.Series(clo_a[i, j], index=d.index), pd.Series(chi_a[i, j], index=d.index)
+    else:
+        clo = d.assign(o=lo[i, j]).groupby("gss_code").o.cumsum()
+        chi = d.assign(o=hi[i, j]).groupby("gss_code").o.cumsum()
     b = d.gss_code.map(base)
     d["level"] = b * np.exp(cum / 100)
     d["level_lo80"] = b * np.exp((cum + clo) / 100)
@@ -131,14 +148,14 @@ def _assemble(paths: pd.DataFrame, panel: pd.DataFrame, target: str, resid_q) ->
     return d[FORECAST_COLS].reset_index(drop=True)
 
 
-def forecast(model, feats, panel, london, target, horizon=5, resid_q=None) -> pd.DataFrame:
+def forecast(model, feats, panel, london, target, horizon=5, resid_q=None, cum_q=None, scale=None) -> pd.DataFrame:
     origin = int(panel.year.max())
-    return _assemble(_roll(model, feats, london, target, origin, horizon), panel, target, resid_q)
+    return _assemble(_roll(model, feats, london, target, origin, horizon), panel, target, resid_q, cum_q, scale)
 
 
-def baseline_forecast(feats, panel, london, target, horizon=5, resid_q=None) -> pd.DataFrame:
+def baseline_forecast(feats, panel, london, target, horizon=5, resid_q=None, cum_q=None, scale=None) -> pd.DataFrame:
     origin = int(panel.year.max())
-    return _assemble(_roll(None, feats, london, target, origin, horizon), panel, target, resid_q)
+    return _assemble(_roll(None, feats, london, target, origin, horizon), panel, target, resid_q, cum_q, scale)
 
 
 def walk_forward(panel, london, target, origins=range(2019, 2025), horizons=range(1, 6), model="ridge"):
@@ -166,6 +183,91 @@ def walk_forward(panel, london, target, origins=range(2019, 2025), horizons=rang
 def residual_quantiles(resid_df: pd.DataFrame) -> dict:
     return {int(h): (float(g.resid.quantile(0.10)), float(g.resid.quantile(0.90)))
             for h, g in resid_df.groupby("h")}
+
+
+def borough_scale(feats: pd.DataFrame, origin: int, kappa: float = 5.0) -> dict:
+    """Shrunk per-borough SD of y_rel over years <= origin, normalised to mean 1 (MATH_SPEC 4.5)."""
+    rows = feats[(feats.year <= origin) & feats.y_rel.notna()]
+    g = rows.groupby("gss_code").y_rel
+    sd_bar = rows.y_rel.std()
+    sd_b, n_b = g.std().fillna(sd_bar), g.size()
+    w = n_b / (n_b + kappa)
+    u = np.sqrt(w * sd_b ** 2 + (1 - w) * sd_bar ** 2)
+    return (u / u.mean()).to_dict()
+
+
+def _cumulate(resid_df: pd.DataFrame) -> pd.DataFrame:
+    """Cumulative h-year residuals, keeping only contiguous h = 1..k per (origin, borough)."""
+    r = resid_df.sort_values(["origin", "gss_code", "h"]).copy()
+    r = r[r.h == r.groupby(["origin", "gss_code"]).cumcount() + 1]
+    r["resid"] = r.groupby(["origin", "gss_code"]).resid.cumsum()
+    return r
+
+
+def _scores(r: pd.DataFrame, scales) -> pd.Series:
+    if scales is None:
+        return r.resid
+    u = [scales[o].get(g, 1.0) for o, g in zip(r.origin, r.gss_code)]
+    return r.resid / np.array(u, float)
+
+
+def conformal_quantiles(resid_df: pd.DataFrame, scales=None, alpha: float = 0.2, cumulative: bool = False) -> dict:
+    """Split-conformal signed quantiles per h with the finite-sample rank, normalised by U_b."""
+    r = _cumulate(resid_df) if cumulative else resid_df.sort_values(["origin", "gss_code", "h"])
+    s = _scores(r, scales)
+    out = {}
+    for h in range(1, int(r.h.max()) + 1):
+        v = np.sort(s[(r.h == h).to_numpy()].to_numpy(float))
+        n = len(v)
+        if n == 0:
+            lo, hi = out[h - 1]
+            f = np.sqrt(h / (h - 1))
+            out[h] = (lo * f, hi * f)
+            continue
+        k_lo = max(1, int(np.floor((n + 1) * alpha / 2)))
+        k_hi = min(n, int(np.ceil((n + 1) * (1 - alpha / 2))))
+        out[h] = (float(v[k_lo - 1]), float(v[k_hi - 1]))
+    return out
+
+
+def band_backtest(resid_df: pd.DataFrame, scales, alpha: float = 0.2, gate_h=(1, 2, 3)) -> dict:
+    """Hold out each origin with >= 2 earlier ones; calibrate on earlier origins, score on it.
+    'new' = conformal with scales; 'v0' = today's residual_quantiles (annual) and their running sum
+    (cumulative). Metrics are on the raw quantile band (before the contain-the-point adjustment)."""
+    origins = sorted(resid_df.origin.unique())
+    acc = {k: {kind: {h: [] for h in gate_h} for kind in ("annual", "cumulative")} for k in ("new", "v0")}
+    for o in origins[2:]:
+        cal, ev = resid_df[resid_df.origin < o], resid_df[resid_df.origin == o]
+        v0a = residual_quantiles(cal)
+        run = np.cumsum([v0a.get(h, v0a[max(v0a)]) for h in range(1, max(gate_h) + 1)], axis=0)
+        v0c = {h: tuple(run[h - 1]) for h in gate_h}
+        for kind, cum in (("annual", False), ("cumulative", True)):
+            e = _cumulate(ev) if cum else ev
+            u = np.array([scales[o].get(g, 1.0) for g in e.gss_code], float)
+            for k, q, uu in (("new", conformal_quantiles(cal, scales, alpha, cum), u),
+                             ("v0", v0c if cum else v0a, np.ones(len(e)))):
+                for h in gate_h:
+                    m = (e.h == h).to_numpy()
+                    if not m.any() or h not in q:
+                        continue
+                    y, lo, hi = e.resid.to_numpy()[m], q[h][0] * uu[m], q[h][1] * uu[m]
+                    acc[k][kind][h].append(np.column_stack([y, lo, hi]))
+    out = {}
+    for k in acc:
+        out[k] = {}
+        for kind in acc[k]:
+            cov, isc, wid = {}, {}, {}
+            for h, parts in acc[k][kind].items():
+                if not parts:
+                    cov[h] = isc[h] = wid[h] = "n/a"
+                    continue
+                y, lo, hi = np.vstack(parts).T
+                cov[h] = float(((lo <= y) & (y <= hi)).mean())
+                isc[h] = float(((hi - lo) + 2 / alpha * (lo - y) * (y < lo) + 2 / alpha * (y - hi) * (y > hi)).mean())
+                wid[h] = float((hi - lo).mean())
+            out[k][kind] = {"coverage80": cov, "interval_score": isc, "width": wid}
+        out[k]["coverage80"] = out[k]["annual"]["coverage80"]
+    return out
 
 
 def contributions(model: RelModel, feats: pd.DataFrame, gss_code: str) -> pd.DataFrame:

@@ -150,7 +150,8 @@ with st.expander("Why? In plain English", expanded=True):
     if rec == "buy to let":
         pts_.append(f"**Landlord view:** rent covers about **{top['net_yield']:.1%}** of the price each year after costs.")
     pts_.append("**How sure are we?** Forecasts are averages from past trends, not promises. "
-                "The range shown is where growth lands 8 times out of 10 in our tests.")
+                "The range shown is an 80% band, but in back-tests the real outcome landed inside it only "
+                "about half to two-thirds of the time, so treat it as a rough guide.")
     st.markdown("\n\n".join(p for p in pts_ if p))
 
 tab_map, tab_rank, tab_bor, tab_rvb = st.tabs(["Map", "Ranking", "Borough", "Rent vs Buy"])

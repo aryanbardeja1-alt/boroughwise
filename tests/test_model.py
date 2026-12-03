@@ -95,3 +95,74 @@ def test_band_contains_point_forecast_with_biased_residuals(target):
     assert (fc.level_lo80 <= fc.level).all() and (fc.level <= fc.level_hi80).all()
     w = fc.assign(w=fc.hi80 - fc.lo80).pivot(index="gss_code", columns="h", values="w")
     assert (w.diff(axis=1).iloc[:, 1:] >= -1e-9).all().all()
+
+
+# ---- Phase 1a: conformal, per-borough bands (MATH_SPEC §5.4) ----
+import pandas as pd  # noqa: E402
+
+from src.model import band_backtest, borough_scale, conformal_quantiles  # noqa: E402
+
+
+def _ridge_fc(target="rent", **kw):
+    panel, london = make_synthetic_panel(0)
+    feats = build_features(panel, london, target)
+    return forecast(fit(feats, target), feats, panel, london, target, 5, RQ, **kw), panel, feats
+
+
+def test_none_args_reproduce_legacy_bands():
+    fc, _, _ = _ridge_fc(cum_q=None, scale=None)
+    ref, _, _ = _ridge_fc()
+    pd.testing.assert_frame_equal(fc, ref)
+    # legacy rule with RQ=(-2h, 2h): annual offsets are exactly -/+2h, level offsets their running sum
+    assert np.allclose(fc.lo80, fc.growth - 2.0 * fc.h) and np.allclose(fc.hi80, fc.growth + 2.0 * fc.h)
+    cum = fc.groupby("gss_code").growth.cumsum()
+    base = fc.level / np.exp(cum / 100)
+    assert np.allclose(fc.level_lo80, base * np.exp((cum - fc.h * (fc.h + 1)) / 100))
+
+
+def test_scale_multiplies_band_width():
+    panel, london = make_synthetic_panel(0)
+    a, b = sorted(panel.gss_code.unique())[:2]
+    fc, _, _ = _ridge_fc(scale={a: 0.5, b: 2.0})
+    w = fc[fc.h == 1].set_index("gss_code").eval("hi80 - lo80")
+    assert w[b] / w[a] == pytest.approx(4.0)
+
+
+def test_scaled_widths_non_decreasing_and_contain_point():
+    panel, london = make_synthetic_panel(0)
+    codes = sorted(panel.gss_code.unique())
+    sc = {g: 0.5 + 1.5 * i / len(codes) for i, g in enumerate(codes)}
+    cq = {h: (-1.0 - h, 3.0 * h) for h in range(1, 6)}
+    fc, _, _ = _ridge_fc(cum_q=cq, scale=sc)
+    w = fc.assign(w=fc.hi80 - fc.lo80).pivot(index="gss_code", columns="h", values="w")
+    assert (w.diff(axis=1).iloc[:, 1:] >= -1e-9).all().all()
+    assert (fc.lo80 <= fc.growth).all() and (fc.growth <= fc.hi80).all()
+    assert (fc.level_lo80 <= fc.level).all() and (fc.level <= fc.level_hi80).all()
+    assert not fc.isna().any().any() and list(fc.columns) == FORECAST_COLS
+
+
+def test_conformal_quantiles_finite_sample_ranks():
+    r = pd.DataFrame({"origin": np.arange(99), "gss_code": "E09000002", "h": 1,
+                      "resid": np.arange(1, 100, dtype=float)})
+    assert conformal_quantiles(r)[1] == (10.0, 90.0)
+
+
+def test_borough_scale_uses_only_data_up_to_origin():
+    panel, london = make_synthetic_panel(0)
+    feats = build_features(panel, london, "rent")
+    o = int(feats[feats.y_rel.notna()].year.max()) - 1
+    before = borough_scale(feats, o)
+    assert np.mean(list(before.values())) == pytest.approx(1.0)
+    after = borough_scale(feats, o + 1)
+    assert before != after
+    trimmed = borough_scale(feats[feats.year <= o], o)
+    assert trimmed == before
+
+
+def test_band_backtest_reports_new_and_v0():
+    panel, london = make_synthetic_panel(0)
+    feats = build_features(panel, london, "rent")
+    r = walk_forward(panel, london, "rent", model="baseline")
+    bt = band_backtest(r, {o: borough_scale(feats, o) for o in r.origin.unique()})
+    for k in ("new", "v0"):
+        assert set(bt[k]["coverage80"]) >= {1, 2, 3}
