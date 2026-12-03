@@ -154,7 +154,7 @@ c1.metric("Recommendation", rec)
 c2.metric("Deposit gap" if not any_ok else "Max price", f"£{top['deposit_gap']:,.0f}" if not any_ok else f"£{top['max_price']:,.0f}")
 c3.metric("5-yr price growth", pct(top["price_growth_5y"]))
 
-with st.expander("Why? In plain English", expanded=True):
+with st.expander("Why?", expanded=True):
     pts_ = [f"**What you can buy:** with your income and savings, a lender would let you spend up to about "
             f"**£{top['max_price']:,.0f}**. The average home in {top['borough']} costs **£{top['price']:,.0f}**."
             if pd.notna(top["max_price"]) else ""]
