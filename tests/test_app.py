@@ -114,3 +114,7 @@ def test_presets_fill_details_but_not_goal_or_btl():
     at.button(key="preset_high").click().run()
     assert at.number_input(key="income").value == 57_000
     assert at.selectbox(key="tax_band").value == "higher"
+    at.button(key="preset_ultra").click().run()
+    assert at.number_input(key="income").value == 250_000
+    assert at.number_input(key="savings").value == 1_000_000
+    assert at.selectbox(key="tax_band").value == "additional"

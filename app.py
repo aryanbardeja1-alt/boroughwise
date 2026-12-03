@@ -87,6 +87,8 @@ PRESETS = {
     "preset_low": ("Lower income · £38.5k", dict(income=38_500, savings=10_000, outgoings=1_100, tax_band="basic")),
     "preset_mid": ("Middle income · £46k", dict(income=46_000, savings=25_000, outgoings=1_400, tax_band="basic")),
     "preset_high": ("Higher income · £57k", dict(income=57_000, savings=50_000, outgoings=1_800, tax_band="higher")),
+    # illustrative, not a borough median: additional-rate taxpayer (income above £125,140)
+    "preset_ultra": ("Ultra rich · £250k", dict(income=250_000, savings=1_000_000, outgoings=5_000, tax_band="additional")),
 }
 
 
