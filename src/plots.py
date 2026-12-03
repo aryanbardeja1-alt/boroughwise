@@ -33,6 +33,8 @@ def map_fig(scored: pd.DataFrame, geojson: dict, col: str) -> go.Figure:
     d = scored[["gss_code", "borough", col]].copy()
     d[col] = d[col].replace([np.inf, -np.inf], np.nan)
     d = d[d.gss_code != CITY]
+    bad = d[d[col].isna()]
+    d = d[d[col].notna()]
     fig = px.choropleth_map(
         d, geojson=geojson, featureidkey="properties.LAD13CD", locations="gss_code", color=col,
         hover_name="borough", map_style="carto-positron", center={"lat": 51.49, "lon": -0.11},
@@ -42,6 +44,13 @@ def map_fig(scored: pd.DataFrame, geojson: dict, col: str) -> go.Figure:
         colorscale=[[0, "#999999"], [1, "#999999"]], showscale=False, marker_opacity=0.75,
         text=["City of London: insufficient data"], hovertemplate="%{text}<extra></extra>",
         name="City of London"))
+    if len(bad):
+        why = "not affordable" if col == "fit_score" else "no data"
+        fig.add_trace(go.Choroplethmap(
+            geojson=geojson, featureidkey="properties.LAD13CD", locations=list(bad.gss_code), z=[0] * len(bad),
+            colorscale=[[0, "#e8b4b4"], [1, "#e8b4b4"]], showscale=False, marker_opacity=0.75,
+            customdata=bad[["gss_code"]].values, text=[f"{b}: {why}" for b in bad.borough],
+            hovertemplate="%{text}<extra></extra>", name=why))
     fig.update_layout(margin=dict(l=0, r=0, t=0, b=0), height=560, clickmode="event+select")
     return fig
 

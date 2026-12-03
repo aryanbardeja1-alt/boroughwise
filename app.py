@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +36,12 @@ def get_geojson():
 
 
 @st.cache_data
+def get_backtest():
+    p = Path("data/backtest.json")
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+@st.cache_data
 def get_contrib():
     return data.load_contrib() if Path("data/contrib.parquet").exists() else None
 
@@ -43,6 +50,7 @@ panel, london = get_panel_london()
 base_forecast = get_forecast(panel)
 geojson = get_geojson()
 contrib = get_contrib()
+backtest = get_backtest()
 names = panel.drop_duplicates("gss_code").set_index("gss_code")["borough"].to_dict()
 
 st.title("Fix London: Where should I live?")
@@ -75,16 +83,24 @@ scored = score(profile, data.latest(panel), forecast)
 rec, why = recommend(profile, scored)
 top = scored.iloc[0]
 
-c1, c2, c3, c4 = st.columns([1, 2, 1, 1])
+any_ok = bool(scored["affordable"].any())
+pct = lambda v: f"{v:+.1f}%"
+growth = f"{pct(top['price_growth_5y'])} price growth over 5 yrs (80% band {top['lo80_5y']:.1f}% to {top['hi80_5y']:.1f}%)"
+label = "Top borough" if any_ok else "Closest to affordable"
+banner = (f"### Verdict: {rec.upper()}\n\n{why}\n\n"
+          f"**{label}: {top['borough']}**, {growth}.")
+(st.success if rec != "keep renting" else st.warning)(banner)
+c1, c2, c3 = st.columns([1, 1, 2])
 c1.metric("Recommendation", rec)
-c2.metric("Why", why)
-c3.metric("Top borough", str(top["borough"]))
-c4.metric("Its 5-yr price growth", f"{top['price_growth_5y']:.1f}% ({top['lo80_5y']:.1f} to {top['hi80_5y']:.1f})")
+c2.metric(label, str(top["borough"]))
+c3.metric("5-yr price growth (80% band)", f"{top['price_growth_5y']:.1f}% ({top['lo80_5y']:.1f} to {top['hi80_5y']:.1f})")
 
 tab_map, tab_rank, tab_bor, tab_rvb = st.tabs(["Map", "Ranking", "Borough", "Rent vs Buy"])
 
 shown = scored.copy()
 shown["fit_score"] = shown["fit_score"].replace([np.inf, -np.inf], np.nan)
+shown = shown.assign(_k=shown["affordable"].astype(bool)).sort_values(
+    ["_k", "fit_score", "deposit_gap"], ascending=[False, False, True]).drop(columns="_k")
 
 with tab_map:
     col = st.radio("Colour by", ["fit_score", "price_growth_5y", "rent_growth_5y"], horizontal=True, key="map_col")
@@ -95,9 +111,11 @@ with tab_map:
         if code in set(scored.gss_code) and st.session_state.get("_map_sel") != code:
             st.session_state["_map_sel"] = code
             st.session_state["borough"] = code
-    st.caption("City of London (grey) has no ONS rent series: insufficient data.")
+    st.caption("Grey: City of London, insufficient data. Pink: not affordable on your finances. Click a borough to open it.")
 
 with tab_rank:
+    st.caption("Affordable boroughs first. Deposit gap is the extra cash needed to buy." if any_ok else
+               "No borough is affordable to buy: ranked by smallest deposit gap.")
     st.dataframe(
         shown[SCORE_COLS], hide_index=True, width="stretch",
         column_config={
@@ -106,13 +124,14 @@ with tab_rank:
             "max_price": st.column_config.NumberColumn("Max price", format="£%d"),
             "deposit_gap": st.column_config.NumberColumn("Deposit gap", format="£%d"),
             "rent_share_of_income": st.column_config.NumberColumn("Rent / income", format="%.0f%%"),
+            "affordable": st.column_config.CheckboxColumn("Affordable"),
             "gross_yield": st.column_config.NumberColumn("Gross yield", format="%.1f%%"),
             "net_yield": st.column_config.NumberColumn("Net yield", format="%.1f%%"),
             "price_growth_5y": st.column_config.NumberColumn("Price growth 5y", format="%.1f%%"),
             "rent_growth_5y": st.column_config.NumberColumn("Rent growth 5y", format="%.1f%%"),
             "lo80_5y": st.column_config.NumberColumn("Low 80%", format="%.1f%%"),
             "hi80_5y": st.column_config.NumberColumn("High 80%", format="%.1f%%"),
-            "fit_score": st.column_config.NumberColumn("Fit score", format="%.2f"),
+            "fit_score": st.column_config.NumberColumn("Fit score", format="%.2f", help="Blank = not affordable"),
         })
 
 codes = list(scored.gss_code)
@@ -121,17 +140,23 @@ with tab_bor:
     a, b = st.columns(2)
     a.plotly_chart(history_fig(panel, forecast, sel, "rent"), width="stretch")
     b.plotly_chart(history_fig(panel, forecast, sel, "price"), width="stretch")
-    if contrib is None:
-        st.info("Driver breakdown available once real forecasts are built.")
+    t = st.radio("Driver breakdown for", ["price", "rent"], horizontal=True, key="contrib_target")
+    cs = contrib[(contrib.gss_code == sel) & (contrib.target == t)] if contrib is not None else None
+    if cs is not None and len(cs):
+        st.plotly_chart(contrib_fig(cs), width="stretch")
     else:
-        t = st.radio("Target", ["price", "rent"], horizontal=True, key="contrib_target")
-        st.plotly_chart(contrib_fig(contrib[(contrib.gss_code == sel) & (contrib.target == t)]),
-                        width="stretch")
+        st.caption(f"No driver breakdown for {t}: the {t} forecast uses the baseline model (no contributions).")
+    for tg in ("price", "rent"):
+        bt = backtest.get(tg)
+        if bt:
+            st.caption(f"{tg.capitalize()} backtest MAE {bt['ridge_mae']:.1f} pp vs baseline {bt['baseline_mae']:.1f} pp "
+                       f"({bt['folds_won']}/{bt['folds']} folds)")
 
 with tab_rvb:
     row = scored[scored.gss_code == st.session_state.get("borough", codes[0])]
     row = (row if len(row) else scored).iloc[0]
     rvb = rent_vs_buy(profile, row, forecast)
+    st.caption(f"Comparing renting vs buying in {row['borough']} (pick another in the Borough tab or on the map).")
     st.plotly_chart(rvb_fig(rvb), width="stretch")
     be = breakeven_year(rvb)
     st.caption(f"{row['borough']}: " + (f"buying breaks even in year {be}." if be is not None
