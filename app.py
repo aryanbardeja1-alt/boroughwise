@@ -135,9 +135,6 @@ if "saved" not in st.session_state:
         st.markdown("**Try a typical profile**")
         for key, (label, _) in PRESETS.items():
             st.button(label, key=key, on_click=use_preset, args=(key,), width="stretch")
-        st.caption("Incomes are 2025 ONS median full-time earnings by borough of residence: the lowest-earning "
-                   "London borough, the middle one and the highest. Savings and monthly costs are illustrative. "
-                   "Presets fill in your details only: pick a preset first, then your goal, then Find my borough.")
         st.markdown('<div class="card"><b>How it works</b><ol><li>You enter your income, savings and goal.</li>'
                     '<li>We work out what you can afford in each of London\'s 33 boroughs.</li>'
                     '<li>We forecast rent and price growth for the next 1 to 5 years.</li>'
