@@ -83,3 +83,15 @@ def test_baseline_forecast_shape_and_resid_quantiles():
     assert list(fc.columns) == FORECAST_COLS and len(fc) == 32 * 5 and not fc.isna().any().any()
     q = residual_quantiles(walk_forward(panel, london, "price", model="baseline"))
     assert set(q) == {1, 2, 3, 4, 5} and all(lo < hi for lo, hi in q.values())
+
+
+@pytest.mark.parametrize("target", ["rent", "price"])
+def test_band_contains_point_forecast_with_biased_residuals(target):
+    panel, london = make_synthetic_panel(0)
+    feats = build_features(panel, london, target)
+    biased = {h: (1.0 + h, 6.0 + 2 * h) for h in range(1, 6)}   # q10 > 0, like the rent boom
+    fc = baseline_forecast(feats, panel, london, target, 5, biased)
+    assert (fc.lo80 <= fc.growth).all() and (fc.growth <= fc.hi80).all()
+    assert (fc.level_lo80 <= fc.level).all() and (fc.level <= fc.level_hi80).all()
+    w = fc.assign(w=fc.hi80 - fc.lo80).pivot(index="gss_code", columns="h", values="w")
+    assert (w.diff(axis=1).iloc[:, 1:] >= -1e-9).all().all()

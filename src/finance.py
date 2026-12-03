@@ -67,16 +67,17 @@ def _mode(p: Profile, btl: bool):
     return ftb, additional, ltv
 
 
-def _required_savings(p: Profile, price: float, btl: bool) -> float:
-    """Savings needed to buy at `price` under LTI and LTV limits (incl. SDLT and fees)."""
+def _required_savings(p: Profile, price: float, btl: bool, annual_rent: float = 0.0) -> float:
+    """Savings needed to buy at `price` under LTI/LTV (BTL: ICR on `annual_rent`), incl. SDLT and fees."""
     ftb, additional, ltv = _mode(p, btl)
-    need_dep = max(price - C.LTI_CAP * p.income, (1 - ltv) * price, 0.0)
+    max_loan = btl_max_loan(annual_rent, p.tax_band) if btl else C.LTI_CAP * p.income
+    need_dep = max(price - max_loan, (1 - ltv) * price, 0.0)
     return need_dep + sdlt(price, ftb, additional) + C.BUY_FEES
 
 
-def max_purchase_price(p: Profile, btl: bool = False) -> float:
+def max_purchase_price(p: Profile, btl: bool = False, annual_rent: float = 0.0) -> float:
     _check(p)
-    ok = lambda x: p.savings >= _required_savings(p, x, btl)
+    ok = lambda x: p.savings >= _required_savings(p, x, btl, annual_rent)
     lo, hi = 0.0, 5e6
     if not ok(lo):
         return 0.0
@@ -88,8 +89,8 @@ def max_purchase_price(p: Profile, btl: bool = False) -> float:
     return lo
 
 
-def _deposit_gap(p: Profile, price: float, btl: bool) -> float:
-    return float(max(0.0, _required_savings(p, price, btl) - p.savings))
+def _deposit_gap(p: Profile, price: float, btl: bool, annual_rent: float = 0.0) -> float:
+    return float(max(0.0, _required_savings(p, price, btl, annual_rent) - p.savings))
 
 
 def _cum_growth(g: np.ndarray) -> float:
@@ -130,7 +131,6 @@ def score(p: Profile, panel_latest: pd.DataFrame, forecast: pd.DataFrame) -> pd.
     _check(p)
     pl = panel_latest.dropna(subset=["price", "rent_pcm"]).drop_duplicates("gss_code")
     max_live = max_purchase_price(p)
-    max_let = max_purchase_price(p, btl=True)
     rows = []
     for _, r in pl.iterrows():
         pp = _growth_path(forecast, r.gss_code, "price")
@@ -138,18 +138,18 @@ def score(p: Profile, panel_latest: pd.DataFrame, forecast: pd.DataFrame) -> pd.
         if pp.empty or rp.empty:
             continue
         gp, gr = pp.growth.to_numpy(float), rp.growth.to_numpy(float)
-        # cumulative growth over the horizon (compounded annual pp); band: first n-1 years + lo/hi of year n
-        lo = _cum_growth(np.append(gp[:-1], pp.lo80.iloc[-1]))
-        hi = _cum_growth(np.append(gp[:-1], pp.hi80.iloc[-1]))
+        # band: same basis as the fan chart (level_lo80/level_hi80 at the last horizon vs current price)
+        lo = (pp.level_lo80.iloc[-1] / r.price - 1) * 100
+        hi = (pp.level_hi80.iloc[-1] / r.price - 1) * 100
         annual = 12 * r.rent_pcm
         rows.append({
             "gss_code": r.gss_code, "borough": r.borough, "price": float(r.price), "rent_pcm": float(r.rent_pcm),
-            "max_price_live": max_live, "max_price_let": max_let,
+            "max_price_live": max_live, "max_price_let": max_purchase_price(p, True, annual),
             "rent_share_of_income": 12 * r.rent_pcm / p.flatsharers / p.income,
             "gross_yield": gross_yield(annual, r.price), "net_yield": net_yield(annual, r.price),
             "price_growth_5y": _cum_growth(gp), "rent_growth_5y": _cum_growth(gr),
             "lo80_5y": lo, "hi80_5y": hi,
-            "gap_live": _deposit_gap(p, r.price, False), "gap_let": _deposit_gap(p, r.price, True),
+            "gap_live": _deposit_gap(p, r.price, False), "gap_let": _deposit_gap(p, r.price, True, annual),
         })
     d = pd.DataFrame(rows, columns=["gss_code", "borough", "price", "rent_pcm", "max_price_live", "max_price_let",
                                     "rent_share_of_income", "gross_yield", "net_yield", "price_growth_5y",
@@ -216,7 +216,7 @@ def rent_vs_buy(p: Profile, row: pd.Series, forecast: pd.DataFrame) -> pd.DataFr
         cum_cost += interest + C.MAINTENANCE * prices[t] + C.INSURANCE + deposit * C.OPPORTUNITY_RATE
         cum_rent += 12 * rents[t]
         equity = prices[t] - bal
-        out.append((t + 1, cum_rent, cum_cost, equity, equity - deposit - cum_cost))
+        out.append((t + 1, cum_rent, cum_cost, equity, prices[t] - price0 - cum_cost))
     return pd.DataFrame(out, columns=["year", "cum_rent", "cum_own_cost", "equity", "net_own"])
 
 

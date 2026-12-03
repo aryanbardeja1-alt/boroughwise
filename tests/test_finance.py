@@ -98,3 +98,40 @@ def test_breakeven_year():
     rvb = pd.DataFrame({"year": [1, 2, 3], "cum_rent": [10, 20, 30], "net_own": [-50, -15, 5]})
     assert breakeven_year(rvb) == 2
     assert breakeven_year(rvb.assign(net_own=-100)) is None
+
+
+def test_btl_max_price_applies_icr():
+    p = Profile(80_000, 120_000, 0, False, False, "higher", "let", 5)
+    annual = 12 * 1_621
+    mp = max_purchase_price(p, btl=True, annual_rent=annual)
+    loan_cap = btl_max_loan(annual, "higher")
+    assert mp - loan_cap <= 120_000 and mp < max_purchase_price(p) + 1   # ICR, not 4.5x income, binds
+    s = score(p, *_fixture())
+    assert not s.affordable.any()   # rent too low for any fixture price at 75% LTV
+
+
+def test_btl_gap_uses_icr():
+    p = Profile(80_000, 120_000, 0, False, False, "higher", "let", 5)
+    s = score(p, *_fixture()).set_index("gss_code")
+    price, rent = 550_000, 2_000
+    need = max(price - btl_max_loan(12 * rent, "higher"), 0.25 * price) + sdlt(price, False, True) + 3_000
+    assert s.loc["E09000002", "deposit_gap"] == pytest.approx(need - 120_000)
+
+
+def test_rent_vs_buy_does_not_count_principal_as_gain():
+    p = Profile(70_000, 90_000, 0, True, False, "basic", "live", 5)
+    panel_latest, fc = _fixture(); row = panel_latest.iloc[0]
+    r = rent_vs_buy(p, row, fc)
+    # net_own = price appreciation - cumulative cost (no principal repayment credit)
+    prices = row.price * np.cumprod(1 + fc.query("gss_code == @row.gss_code and target == 'price'").sort_values("h").growth.to_numpy() / 100)
+    assert r.net_own.to_numpy() == pytest.approx(prices - row.price - r.cum_own_cost.to_numpy())
+
+
+def test_lo_hi_5y_match_fan_chart_basis():
+    p = Profile(60_000, 80_000, 0, True, False, "basic", "live", 5)
+    panel_latest, fc = _fixture()
+    s = score(p, panel_latest, fc).set_index("gss_code")
+    a = panel_latest.iloc[0]
+    last = fc[(fc.gss_code == a.gss_code) & (fc.target == "price") & (fc.h == 5)].iloc[0]
+    assert s.loc[a.gss_code, "lo80_5y"] == pytest.approx((last.level_lo80 / a.price - 1) * 100)
+    assert s.loc[a.gss_code, "hi80_5y"] == pytest.approx((last.level_hi80 / a.price - 1) * 100)

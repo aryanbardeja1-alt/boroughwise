@@ -113,6 +113,8 @@ def _assemble(paths: pd.DataFrame, panel: pd.DataFrame, target: str, resid_q) ->
         wmax = np.maximum.accumulate(hi - lo)
         extra = (wmax - (hi - lo)) / 2
         lo, hi = lo - extra, hi + extra
+        # band must contain the point forecast; nested running extremes keep widths non-decreasing
+        lo, hi = np.minimum.accumulate(np.minimum(lo, 0.0)), np.maximum.accumulate(np.maximum(hi, 0.0))
     origin = int(panel.year.max())
     p = panel.dropna(subset=[LEVEL_COL[target]]).sort_values("year").groupby("gss_code").tail(1)
     base = p.set_index("gss_code")[LEVEL_COL[target]]
