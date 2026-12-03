@@ -127,7 +127,8 @@ def _fit(goal: str, d: pd.DataFrame) -> pd.Series:
     return out
 
 
-def score(p: Profile, panel_latest: pd.DataFrame, forecast: pd.DataFrame) -> pd.DataFrame:
+def score(p: Profile, panel_latest: pd.DataFrame, forecast: pd.DataFrame, allow_let: bool = True) -> pd.DataFrame:
+    """allow_let=False keeps buy-to-let out of goal "any" (the user has not opted in to being a landlord)."""
     _check(p)
     pl = panel_latest.dropna(subset=["price", "rent_pcm"]).drop_duplicates("gss_code")
     max_live = max_purchase_price(p)
@@ -157,13 +158,18 @@ def score(p: Profile, panel_latest: pd.DataFrame, forecast: pd.DataFrame) -> pd.
     d["feas_live"] = d.price <= d.max_price_live
     d["feas_let"] = d.price <= d.max_price_let
     d["feas_rent"] = d.rent_share_of_income <= C.RENT_SHARE_MAX
-    fits = {g: _fit(g, d) for g in ("live", "let", "rent")}
+    fits = {g: _fit(g, d) for g in ("live", "let", "rent") if allow_let or g != "let"}
 
     if p.goal == "any":
         d["fit_score"] = pd.concat(fits.values(), axis=1).max(axis=1) if len(d) else pd.Series(dtype=float)
-        d["affordable"] = d.feas_live | d.feas_let
-        d["max_price"] = np.maximum(d.max_price_live, d.max_price_let)
-        d["deposit_gap"] = np.minimum(d.gap_live, d.gap_let)
+        if allow_let:
+            d["affordable"] = d.feas_live | d.feas_let
+            d["max_price"] = np.maximum(d.max_price_live, d.max_price_let)
+            d["deposit_gap"] = np.minimum(d.gap_live, d.gap_let)
+        else:
+            d["affordable"] = d.feas_live
+            d["max_price"] = d.max_price_live
+            d["deposit_gap"] = d.gap_live
     elif p.goal == "let":
         d["fit_score"] = fits["let"]
         d["affordable"] = d.feas_let

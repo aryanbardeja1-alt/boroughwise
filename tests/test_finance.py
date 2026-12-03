@@ -135,3 +135,16 @@ def test_lo_hi_5y_match_fan_chart_basis():
     last = fc[(fc.gss_code == a.gss_code) & (fc.target == "price") & (fc.h == 5)].iloc[0]
     assert s.loc[a.gss_code, "lo80_5y"] == pytest.approx((last.level_lo80 / a.price - 1) * 100)
     assert s.loc[a.gss_code, "hi80_5y"] == pytest.approx((last.level_hi80 / a.price - 1) * 100)
+
+
+def test_any_goal_excludes_let_when_not_allowed():
+    p = Profile(150_000, 400_000, 0, False, False, "basic", "any", 5)
+    s = score(p, *_fixture(), allow_let=False)
+    assert "let" not in s.attrs["goal_tops"]
+    assert recommend(p, s)[0] != "buy to let"
+    assert list(s.columns) == SCORE_COLS and not s.fit_score.isna().any()
+
+
+def test_any_goal_still_considers_let_by_default():
+    p = Profile(150_000, 400_000, 0, False, False, "basic", "any", 5)
+    assert "let" in score(p, *_fixture()).attrs["goal_tops"]

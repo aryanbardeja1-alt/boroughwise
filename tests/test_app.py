@@ -91,3 +91,9 @@ def test_back_button_returns_to_form_with_values_kept():
     assert not at.exception
     assert "saved" not in at.session_state
     assert at.number_input(key="income").value == 55_000
+
+
+def test_goal_dropdown_has_no_buy_to_let():
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    opts = at.selectbox(key="goal").options
+    assert len(opts) == 3 and not any("rent out" in str(o).lower() for o in opts)

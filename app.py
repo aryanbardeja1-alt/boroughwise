@@ -77,7 +77,7 @@ def maths_note():
 
 
 saved = st.session_state.get("saved") or st.session_state.get("prefill", {})
-GOALS = {"live": "Buy a home to live in", "let": "Buy to rent out (landlord)", "rent": "Keep renting", "any": "Not sure, show me everything"}
+GOALS = {"live": "Buy a home to live in", "rent": "Keep renting", "any": "Not sure, show me everything"}
 
 
 def profile_form():
@@ -89,7 +89,7 @@ def profile_form():
         ftb = st.checkbox("I'm a first-time buyer", value=s("ftb", True), key="ftb")
         owns_home = st.checkbox("I already own a home", value=s("owns_home", False), key="owns_home")
         tax_band = st.selectbox("Tax band", ["basic", "higher", "additional"], index=["basic", "higher", "additional"].index(s("tax_band", "basic")), key="tax_band", help="Basic is right for most people earning under about £50k.")
-        goal = st.selectbox("What do you want to do?", list(GOALS), index=list(GOALS).index(s("goal", "live")), format_func=GOALS.get, key="goal")
+        goal = st.selectbox("What do you want to do?", list(GOALS), index=list(GOALS).index(s("goal", "live") if s("goal", "live") in GOALS else "live"), format_func=GOALS.get, key="goal")
         horizon = st.slider("Look ahead (years)", 1, 5, s("horizon", 5), key="horizon")
         flatsharers = st.slider("People sharing the rent (incl. you)", 1, 4, s("flatsharers", 1), key="flatsharers")
         btl = st.checkbox("I'd also consider buying a home to rent out as a business (buy-to-let)", value=s("btl", False),
@@ -137,7 +137,7 @@ p = st.session_state["saved"]
 profile = Profile(float(p["income"]), float(p["savings"]), float(p["outgoings"]), bool(p["ftb"]), bool(p["owns_home"]),
                   p["tax_band"], p["goal"], int(p["horizon"]), int(p["flatsharers"]))
 forecast = apply_scenarios(base_forecast, dlr, bakerloo)
-scored = score(profile, data.latest(panel), forecast)
+scored = score(profile, data.latest(panel), forecast, allow_let=bool(p.get("btl")))
 rec, why = recommend(profile, scored)
 top = scored.iloc[0]
 
