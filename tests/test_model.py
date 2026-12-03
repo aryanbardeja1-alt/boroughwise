@@ -166,3 +166,58 @@ def test_band_backtest_reports_new_and_v0():
     bt = band_backtest(r, {o: borough_scale(feats, o) for o in r.origin.unique()})
     for k in ("new", "v0"):
         assert set(bt[k]["coverage80"]) >= {1, 2, 3}
+
+
+# ---- Phase 2: contributions sum to the h=1 forecast (MATH_SPEC §4.6a, §5.3) ----
+from src.model import baseline_contributions  # noqa: E402
+
+
+@pytest.mark.parametrize("target", ["rent", "price"])
+def test_ridge_contributions_sum_to_h1_growth(target):
+    panel, london = make_synthetic_panel(0)
+    feats = build_features(panel, london, target)
+    m = fit(feats[feats.y_rel.notna()], target)
+    fc = forecast(m, feats, panel, london, target, 5, RQ)
+    h1 = fc[fc.h == 1].set_index("gss_code").growth
+    for g in h1.index:
+        c = contributions(m, feats, g, london=london)
+        assert list(c.columns) == CONTRIB_COLS and c.contribution.notna().all()
+        assert "London trend" in set(c.group)
+        assert c.contribution.sum() == pytest.approx(h1[g], abs=1e-9)
+
+
+def test_contributions_without_london_unchanged():
+    panel, london = make_synthetic_panel(0)
+    feats = build_features(panel, london, "rent")
+    m = fit(feats[feats.y_rel.notna()], "rent")
+    g = sorted(panel.gss_code.unique())[0]
+    c = contributions(m, feats, g)
+    assert "London trend" not in set(c.group)
+    z = m._z(feats[feats.gss_code == g].sort_values("year").tail(1))[0] * m.coef_z
+    fe = dict(zip(m.boroughs, m.fe))[g]
+    assert c.contribution.sum() == pytest.approx(z.sum() + fe)
+
+
+@pytest.mark.parametrize("target", ["rent", "price"])
+def test_baseline_contributions_sum_to_h1_growth(target):
+    panel, london = make_synthetic_panel(0)
+    feats = build_features(panel, london, target)
+    fc = baseline_forecast(feats, panel, london, target, 5, RQ)
+    h1 = fc[fc.h == 1].set_index("gss_code").growth
+    for g in h1.index:
+        c = baseline_contributions(feats, london, target, g)
+        assert list(c.columns) == CONTRIB_COLS and (c.target == target).all()
+        assert {"Momentum", "London trend"} <= set(c.group)
+        assert c.contribution.sum() == pytest.approx(h1[g], abs=1e-9)
+
+
+def test_clip_row_appears_when_clip_binds():
+    panel, london = make_synthetic_panel(0)
+    feats = build_features(panel, london, "rent").copy()
+    g = sorted(panel.gss_code.unique())[0]
+    last = feats[feats.gss_code == g].year.max()
+    feats.loc[(feats.gss_code == g) & (feats.year == last), "y_rel_lag1"] = 200.0   # forces >15 pp
+    fc = baseline_forecast(feats, panel, london, "rent", 5, RQ)
+    c = baseline_contributions(feats, london, "rent", g)
+    assert "Clip" in set(c.group)
+    assert c.contribution.sum() == pytest.approx(fc[(fc.gss_code == g) & (fc.h == 1)].growth.iloc[0], abs=1e-9)

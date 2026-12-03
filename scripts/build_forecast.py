@@ -12,9 +12,9 @@ sys.path.insert(0, str(ROOT))
 
 from src.data import load_london, load_panel  # noqa: E402
 from src.features import build_features  # noqa: E402
-from src.model import (band_backtest, baseline_forecast, borough_scale,  # noqa: E402
-                       conformal_quantiles, contributions, fit, forecast, residual_quantiles,
-                       walk_forward)
+from src.model import (band_backtest, baseline_contributions, baseline_forecast,  # noqa: E402
+                       borough_scale, conformal_quantiles, contributions, fit, forecast,
+                       residual_quantiles, walk_forward)
 from src.schema import CONTRIB_COLS, FORECAST_COLS  # noqa: E402
 
 DATA = ROOT / "data"
@@ -48,10 +48,12 @@ def build_target(panel, london, target):
     if use_ridge:
         model = fit(train, target)
         fc = forecast(model, feats, panel, london, target, 5, q, cum_q=cq, scale=sc)
-        contrib = pd.concat([contributions(model, feats, g) for g in sorted(panel.gss_code.unique())])
+        contrib = pd.concat([contributions(model, feats, g, london=london)
+                             for g in sorted(panel.gss_code.unique())])
     else:
         fc = baseline_forecast(feats, panel, london, target, 5, q, cum_q=cq, scale=sc)
-        contrib = pd.DataFrame(columns=CONTRIB_COLS)
+        contrib = pd.concat([baseline_contributions(feats, london, target, g)
+                             for g in sorted(panel.gss_code.unique())])
     stats = {"ridge_mae": ridge_mae, "baseline_mae": baseline_mae, "folds_won": folds_won,
              "folds": folds, "model": "ridge" if use_ridge else "baseline",
              "bands": {"bands_method": "conformal" if ok else "v0", "gated_h": [1, 2, 3],

@@ -270,12 +270,45 @@ def band_backtest(resid_df: pd.DataFrame, scales, alpha: float = 0.2, gate_h=(1,
     return out
 
 
-def contributions(model: RelModel, feats: pd.DataFrame, gss_code: str) -> pd.DataFrame:
+def _contrib_frame(gss_code: str, target: str, groups: dict) -> pd.DataFrame:
+    return pd.DataFrame([{"gss_code": gss_code, "target": target, "group": k, "contribution": v}
+                         for k, v in groups.items()])[CONTRIB_COLS]
+
+
+def _add_london_and_clip(groups: dict, london: pd.DataFrame, target: str, origin: int) -> dict:
+    """Add the London h=1 path and, if the +/-CLIP bound binds, a 'Clip' row, so the rows sum to
+    the h=1 growth that forecast()/baseline_forecast() publish (MATH_SPEC 4.6a)."""
+    gl = float(_london_path(london, target, origin, 1)[0])
+    raw = gl + sum(groups.values())
+    groups["London trend"] = gl
+    clip = float(np.clip(raw, -CLIP, CLIP)) - raw
+    if clip != 0.0:
+        groups["Clip"] = clip
+    return groups
+
+
+def contributions(model: RelModel, feats: pd.DataFrame, gss_code: str, london=None) -> pd.DataFrame:
+    """Exact linear SHAP (beta_z * z) grouped by GROUPS, plus the borough effect. With `london`,
+    the intercept joins the borough effect and a London trend row is added, so the rows sum to
+    the h=1 forecast; without it the output is the legacy relative-only breakdown."""
     row = feats[feats.gss_code == gss_code].sort_values("year").tail(1)
+    if london is not None:
+        row = row.assign(covid=0.0)                     # forecasts always set covid = 0 (as in _roll)
     z = model._z(row)[0] * model.coef_z
     groups: dict = {}
     for f, v in zip(model.features, z):
         groups[GROUPS[f]] = groups.get(GROUPS[f], 0.0) + float(v)
     groups["Borough effect"] = float(dict(zip(model.boroughs, model.fe)).get(gss_code, 0.0))
-    return pd.DataFrame([{"gss_code": gss_code, "target": model.target, "group": k, "contribution": v}
-                         for k, v in groups.items()])[CONTRIB_COLS]
+    if london is not None:
+        groups["Borough effect"] += model.intercept_
+        groups = _add_london_and_clip(groups, london, model.target, int(row.year.iloc[0]) - 1)
+    return _contrib_frame(gss_code, model.target, groups)
+
+
+def baseline_contributions(feats: pd.DataFrame, london: pd.DataFrame, target: str, gss_code: str,
+                           decay: float = BASELINE_DECAY) -> pd.DataFrame:
+    """h=1 breakdown of the baseline forecast: decayed momentum + London trend (+ Clip)."""
+    row = feats[feats.gss_code == gss_code].sort_values("year").tail(1)
+    rel = float(np.nan_to_num(row.y_rel_lag1.iloc[0])) * decay
+    groups = _add_london_and_clip({"Momentum": rel}, london, target, int(row.year.iloc[0]) - 1)
+    return _contrib_frame(gss_code, target, groups)
