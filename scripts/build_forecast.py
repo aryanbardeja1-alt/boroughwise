@@ -1,0 +1,60 @@
+"""panel -> data/forecast.parquet, data/contrib.parquet, data/backtest.json (Task 5)."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from src.data import load_london, load_panel  # noqa: E402
+from src.features import build_features  # noqa: E402
+from src.model import (baseline_forecast, contributions, fit, forecast,  # noqa: E402
+                       residual_quantiles, walk_forward)
+from src.schema import CONTRIB_COLS, FORECAST_COLS  # noqa: E402
+
+DATA = ROOT / "data"
+
+
+def build_target(panel, london, target):
+    ridge = walk_forward(panel, london, target, model="ridge")
+    base = walk_forward(panel, london, target, model="baseline")
+    fold_mae = lambda r: r.groupby("origin").resid.apply(lambda s: s.abs().mean())
+    rf, bf = fold_mae(ridge), fold_mae(base)
+    folds_won = int((rf < bf.reindex(rf.index)).sum())
+    folds = len(rf)
+    ridge_mae, baseline_mae = float(ridge.resid.abs().mean()), float(base.resid.abs().mean())
+    use_ridge = ridge_mae < baseline_mae and folds_won * 3 >= folds * 2
+
+    feats = build_features(panel, london, target)
+    train = feats[feats.y_rel.notna()]
+    if use_ridge:
+        model = fit(train, target)
+        fc = forecast(model, feats, panel, london, target, 5, residual_quantiles(ridge))
+        contrib = pd.concat([contributions(model, feats, g) for g in sorted(panel.gss_code.unique())])
+    else:
+        fc = baseline_forecast(feats, panel, london, target, 5, residual_quantiles(base))
+        contrib = pd.DataFrame(columns=CONTRIB_COLS)
+    stats = {"ridge_mae": ridge_mae, "baseline_mae": baseline_mae, "folds_won": folds_won,
+             "folds": folds, "model": "ridge" if use_ridge else "baseline"}
+    return fc[FORECAST_COLS], contrib, stats
+
+
+def main():
+    panel, london = load_panel(), load_london()
+    fcs, contribs, bt = [], [], {}
+    for target in ("rent", "price"):
+        fc, contrib, bt[target] = build_target(panel, london, target)
+        fcs.append(fc)
+        contribs.append(contrib)
+    pd.concat(fcs, ignore_index=True).to_parquet(DATA / "forecast.parquet", index=False)
+    pd.concat(contribs, ignore_index=True)[CONTRIB_COLS].to_parquet(DATA / "contrib.parquet", index=False)
+    (DATA / "backtest.json").write_text(json.dumps(bt, indent=2))
+    print(json.dumps(bt, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,16 @@
+{
+  "rent": {
+    "ridge_mae": 5.504392954954698,
+    "baseline_mae": 5.405591209101,
+    "folds_won": 2,
+    "folds": 6,
+    "model": "baseline"
+  },
+  "price": {
+    "ridge_mae": 2.9819467712118852,
+    "baseline_mae": 3.094213878911557,
+    "folds_won": 5,
+    "folds": 6,
+    "model": "ridge"
+  }
+}
