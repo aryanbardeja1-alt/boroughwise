@@ -97,3 +97,20 @@ def test_goal_dropdown_has_no_buy_to_let():
     at = AppTest.from_file(APP, default_timeout=30).run()
     opts = at.selectbox(key="goal").options
     assert len(opts) == 3 and not any("rent out" in str(o).lower() for o in opts)
+
+
+def test_presets_fill_details_but_not_goal_or_btl():
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    at.selectbox(key="goal").set_value("rent")
+    at.button[0].click().run()                              # submit with goal = keep renting
+    at.button(key="back").click().run()                      # back to the details page
+    at.button(key="preset_low").click().run()
+    assert not at.exception
+    assert at.number_input(key="income").value == 38_500
+    assert at.number_input(key="savings").value == 10_000
+    assert at.selectbox(key="goal").value == "rent"          # goal untouched by the preset
+    assert at.checkbox(key="btl").value is False             # buy-to-let untouched
+    assert "saved" not in at.session_state                   # preset does not submit
+    at.button(key="preset_high").click().run()
+    assert at.number_input(key="income").value == 57_000
+    assert at.selectbox(key="tax_band").value == "higher"

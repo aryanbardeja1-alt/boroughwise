@@ -80,19 +80,41 @@ saved = st.session_state.get("saved") or st.session_state.get("prefill", {})
 GOALS = {"live": "Buy a home to live in", "rent": "Keep renting", "any": "Not sure, show me everything"}
 
 
+# Typical profiles. Income = ONS median full-time earnings 2025 by borough of residence (data/panel.parquet):
+# lowest borough (Barking and Dagenham £38,467), middle borough (£45,874), highest (Richmond upon Thames £57,233).
+# Savings and outgoings are illustrative. Goal and buy-to-let are deliberately left to the user.
+PRESETS = {
+    "preset_low": ("Lower income · £38.5k", dict(income=38_500, savings=10_000, outgoings=1_100, tax_band="basic")),
+    "preset_mid": ("Middle income · £46k", dict(income=46_000, savings=25_000, outgoings=1_400, tax_band="basic")),
+    "preset_high": ("Higher income · £57k", dict(income=57_000, savings=50_000, outgoings=1_800, tax_band="higher")),
+}
+
+
+def use_preset(key):
+    st.session_state.update({**PRESETS[key][1], "ftb": True, "owns_home": False})
+
+
+DEFAULTS = dict(income=38_000, savings=15_000, outgoings=1200, ftb=True, owns_home=False, tax_band="basic",
+                goal="live", horizon=5, flatsharers=1, btl=False)
+
+
 def profile_form():
-    s = saved.get
+    # Form values live in session state (no value= on the widgets), so presets can set them reliably.
+    for k, d in DEFAULTS.items():
+        if k not in st.session_state:
+            v = saved.get(k, d)
+            st.session_state[k] = v if k != "goal" or v in GOALS else d
     with st.form("profile"):
-        income = st.number_input("Your yearly pay before tax (£)", min_value=1, value=s("income", 38_000), step=1000, key="income")
-        savings = st.number_input("Savings you could put down (£)", min_value=0, value=s("savings", 15_000), step=1000, key="savings")
-        outgoings = st.number_input("Monthly spending on bills and living costs (£)", min_value=0, value=s("outgoings", 1200), step=50, key="outgoings")
-        ftb = st.checkbox("I'm a first-time buyer", value=s("ftb", True), key="ftb")
-        owns_home = st.checkbox("I already own a home", value=s("owns_home", False), key="owns_home")
-        tax_band = st.selectbox("Tax band", ["basic", "higher", "additional"], index=["basic", "higher", "additional"].index(s("tax_band", "basic")), key="tax_band", help="Basic is right for most people earning under about £50k.")
-        goal = st.selectbox("What do you want to do?", list(GOALS), index=list(GOALS).index(s("goal", "live") if s("goal", "live") in GOALS else "live"), format_func=GOALS.get, key="goal")
-        horizon = st.slider("Look ahead (years)", 1, 5, s("horizon", 5), key="horizon")
-        flatsharers = st.slider("People sharing the rent (incl. you)", 1, 4, s("flatsharers", 1), key="flatsharers")
-        btl = st.checkbox("I'd also consider buying a home to rent out as a business (buy-to-let)", value=s("btl", False),
+        income = st.number_input("Your yearly pay before tax (£)", min_value=1, step=1000, key="income")
+        savings = st.number_input("Savings you could put down (£)", min_value=0, step=1000, key="savings")
+        outgoings = st.number_input("Monthly spending on bills and living costs (£)", min_value=0, step=50, key="outgoings")
+        ftb = st.checkbox("I'm a first-time buyer", key="ftb")
+        owns_home = st.checkbox("I already own a home", key="owns_home")
+        tax_band = st.selectbox("Tax band", ["basic", "higher", "additional"], key="tax_band", help="Basic is right for most people earning under about £50k.")
+        goal = st.selectbox("What do you want to do?", list(GOALS), format_func=GOALS.get, key="goal")
+        horizon = st.slider("Look ahead (years)", 1, 5, key="horizon")
+        flatsharers = st.slider("People sharing the rent (incl. you)", 1, 4, key="flatsharers")
+        btl = st.checkbox("I'd also consider buying a home to rent out as a business (buy-to-let)",
                           key="btl", help="Adds a separate landlord ranking using buy-to-let mortgage rules.")
         go = st.form_submit_button("Find my borough", type="primary")
     if go:
@@ -110,6 +132,12 @@ if "saved" not in st.session_state:
     with left:
         profile_form()
     with right:
+        st.markdown("**Try a typical profile**")
+        for key, (label, _) in PRESETS.items():
+            st.button(label, key=key, on_click=use_preset, args=(key,), width="stretch")
+        st.caption("Incomes are 2025 ONS median full-time earnings by borough of residence: the lowest-earning "
+                   "London borough, the middle one and the highest. Savings and monthly costs are illustrative. "
+                   "Presets fill in your details only: pick a preset first, then your goal, then Find my borough.")
         st.markdown('<div class="card"><b>How it works</b><ol><li>You enter your income, savings and goal.</li>'
                     '<li>We work out what you can afford in each of London\'s 33 boroughs.</li>'
                     '<li>We forecast rent and price growth for the next 1 to 5 years.</li>'
