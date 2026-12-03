@@ -63,3 +63,10 @@ def test_dlr_scenario_raises_newham_growth():
     assert b.growth == a.growth + 1.0 and b.level > a.level and b.lo80 == a.lo80 + 1.0
     assert pick(out, "E09000007").growth == pick(fc, "E09000007").growth
     assert apply_scenarios(fc, False, False).equals(fc)
+
+
+def test_no_inf_reaches_dataframe():
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception
+    for df in at.dataframe:
+        assert not np.isinf(df.value.select_dtypes("number").to_numpy()).any()

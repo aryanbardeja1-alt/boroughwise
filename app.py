@@ -90,14 +90,15 @@ label = "Top borough" if any_ok else "Closest to affordable"
 banner = (f"### Verdict: {rec.upper()}\n\n{why}\n\n"
           f"**{label}: {top['borough']}**, {growth}.")
 (st.success if rec != "keep renting" else st.warning)(banner)
-c1, c2, c3 = st.columns([1, 1, 2])
+c1, c2, c3 = st.columns(3)
 c1.metric("Recommendation", rec)
-c2.metric(label, str(top["borough"]))
-c3.metric("5-yr price growth (80% band)", f"{top['price_growth_5y']:.1f}% ({top['lo80_5y']:.1f} to {top['hi80_5y']:.1f})")
+c2.metric("Deposit gap" if not any_ok else "Max price", f"£{top['deposit_gap']:,.0f}" if not any_ok else f"£{top['max_price']:,.0f}")
+c3.metric("5-yr price growth", pct(top["price_growth_5y"]))
 
 tab_map, tab_rank, tab_bor, tab_rvb = st.tabs(["Map", "Ranking", "Borough", "Rent vs Buy"])
 
 shown = scored.copy()
+shown.attrs = {}  # score() attrs hold -inf; pyarrow puts attrs into Arrow metadata, which the browser can't JSON-parse
 shown["fit_score"] = shown["fit_score"].replace([np.inf, -np.inf], np.nan)
 shown = shown.assign(_k=shown["affordable"].astype(bool)).sort_values(
     ["_k", "fit_score", "deposit_gap"], ascending=[False, False, True]).drop(columns="_k")
@@ -117,7 +118,7 @@ with tab_rank:
     st.caption("Affordable boroughs first. Deposit gap is the extra cash needed to buy." if any_ok else
                "No borough is affordable to buy: ranked by smallest deposit gap.")
     st.dataframe(
-        shown[SCORE_COLS], hide_index=True, width="stretch",
+        shown[SCORE_COLS].replace([np.inf, -np.inf], np.nan), hide_index=True, width="stretch",
         column_config={
             "price": st.column_config.NumberColumn("Avg price", format="£%d"),
             "rent_pcm": st.column_config.NumberColumn("Rent pcm", format="£%d"),

@@ -181,7 +181,7 @@ def score(p: Profile, panel_latest: pd.DataFrame, forecast: pd.DataFrame) -> pd.
     res = out[SCORE_COLS].copy()
     # per-goal tops, kept so recommend() can compare goals when goal == "any"
     res.attrs["goal_tops"] = {g: (float(fits[g].max()) if len(d) else -np.inf) for g in fits}
-    res.attrs["buy_gap_min"] = float(min(d.gap_live.min(), d.gap_let.min())) if len(d) else 0.0
+    res.attrs["buy_gap_min"] = float(d.deposit_gap.min()) if len(d) else 0.0  # same goal basis as the table
     res.attrs["best"] = {g: (d.loc[fits[g].idxmax()] if len(d) and np.isfinite(fits[g].max()) else None)
                          for g in fits}
     return res
